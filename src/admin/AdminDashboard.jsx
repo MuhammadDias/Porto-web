@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { FiEdit, FiLogOut, FiSave, FiTrash2, FiX, FiUser, FiImage } from 'react-icons/fi';
 import { supabase } from '../supabase/client';
 import { uploadImage, getProfile, updateProfile, updateTheme } from '../supabase/api';
@@ -56,17 +56,28 @@ const parseTagsToText = (tags) => {
   return '';
 };
 
-const CategoryInput = ({ value, onChange, placeholder = "Add category (press Enter)" }) => {
+const CategoryInput = ({ value, onChange, options = [], placeholder = "Type a new category and press Enter" }) => {
   const [inputValue, setInputValue] = useState('');
+  const [mode, setMode] = useState('select'); // 'select' = pick existing, 'new' = create new
   const categories = value ? value.split(',').map(c => c.trim()).filter(Boolean) : [];
+  const availableOptions = options.filter((opt) => !categories.includes(opt));
 
-  const handleAdd = (e) => {
+  const addCategory = (rawCat) => {
+    const newCat = rawCat.trim();
+    if (newCat && !categories.includes(newCat)) {
+      onChange([...categories, newCat].join(', '));
+    }
+  };
+
+  const handleSelectChange = (e) => {
+    if (e.target.value) addCategory(e.target.value);
+    e.target.value = '';
+  };
+
+  const handleAddNew = (e) => {
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault();
-      const newCat = inputValue.trim();
-      if (newCat && !categories.includes(newCat)) {
-        onChange([...categories, newCat].join(', '));
-      }
+      addCategory(inputValue);
       setInputValue('');
     }
   };
@@ -89,14 +100,39 @@ const CategoryInput = ({ value, onChange, placeholder = "Add category (press Ent
           ))}
         </div>
       )}
-      <input
-        type="text"
-        value={inputValue}
-        onChange={(e) => setInputValue(e.target.value)}
-        onKeyDown={handleAdd}
-        placeholder={placeholder}
-        className="input-base"
-      />
+
+      <div className="flex gap-2">
+        {mode === 'select' ? (
+          <select defaultValue="" onChange={handleSelectChange} className="input-base flex-1">
+            <option value="" disabled>
+              {availableOptions.length ? 'Select existing category...' : 'No existing categories yet'}
+            </option>
+            {availableOptions.map((opt) => (
+              <option key={opt} value={opt}>{opt}</option>
+            ))}
+          </select>
+        ) : (
+          <input
+            type="text"
+            autoFocus
+            value={inputValue}
+            onChange={(e) => setInputValue(e.target.value)}
+            onKeyDown={handleAddNew}
+            placeholder={placeholder}
+            className="input-base flex-1"
+          />
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setMode((m) => (m === 'select' ? 'new' : 'select'));
+            setInputValue('');
+          }}
+          className="btn-outline whitespace-nowrap px-3 text-xs"
+        >
+          {mode === 'select' ? '+ New category' : 'Choose existing'}
+        </button>
+      </div>
     </div>
   );
 };
@@ -117,6 +153,21 @@ const AdminDashboard = () => {
 
   const [dbTheme, setDbTheme] = useState(activeTheme || 'default');
   const [previewTheme, setPreviewTheme] = useState(activeTheme || 'default');
+
+  const extractCategories = (items) => {
+    const set = new Set();
+    items.forEach((item) => {
+      (item.category || '')
+        .split(',')
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .forEach((c) => set.add(c));
+    });
+    return Array.from(set).sort();
+  };
+
+  const projectCategoryOptions = useMemo(() => extractCategories(projects), [projects]);
+  const experienceCategoryOptions = useMemo(() => extractCategories(experiences), [experiences]);
 
   const handleGenerateDescription = async () => {
     if (!projectForm.code) return;
@@ -394,10 +445,11 @@ const AdminDashboard = () => {
             {activeTab === 'projects' && (
               <form onSubmit={handleProjectSubmit} className="space-y-3">
                 <input type="text" required value={projectForm.title} onChange={(event) => setProjectForm({ ...projectForm, title: event.target.value })} placeholder="Title" className="input-base" />
-                <CategoryInput 
-                  value={projectForm.category} 
-                  onChange={(val) => setProjectForm({ ...projectForm, category: val })} 
-                  placeholder="Add category (e.g. web-design) and press Enter" 
+                <CategoryInput
+                  value={projectForm.category}
+                  onChange={(val) => setProjectForm({ ...projectForm, category: val })}
+                  options={projectCategoryOptions}
+                  placeholder="e.g. web-design, press Enter to add"
                 />
                 <textarea required rows="3" value={projectForm.description} onChange={(event) => setProjectForm({ ...projectForm, description: event.target.value })} placeholder="Description" className="input-base resize-none" />
 
@@ -441,10 +493,11 @@ const AdminDashboard = () => {
               <form onSubmit={handleExperienceSubmit} className="space-y-3">
                 <input type="text" required value={experienceForm.title} onChange={(event) => setExperienceForm({ ...experienceForm, title: event.target.value })} placeholder="Title" className="input-base" />
                 <input type="text" required value={experienceForm.company} onChange={(event) => setExperienceForm({ ...experienceForm, company: event.target.value })} placeholder="Company" className="input-base" />
-                <CategoryInput 
-                  value={experienceForm.category || ''} 
-                  onChange={(val) => setExperienceForm({ ...experienceForm, category: val })} 
-                  placeholder="Add category (e.g. Frontend) and press Enter" 
+                <CategoryInput
+                  value={experienceForm.category || ''}
+                  onChange={(val) => setExperienceForm({ ...experienceForm, category: val })}
+                  options={experienceCategoryOptions}
+                  placeholder="e.g. Frontend, press Enter to add"
                 />
                 <input type="date" required value={experienceForm.start_date} onChange={(event) => setExperienceForm({ ...experienceForm, start_date: event.target.value })} className="input-base" />
                 <input type="date" value={experienceForm.end_date} onChange={(event) => setExperienceForm({ ...experienceForm, end_date: event.target.value })} disabled={experienceForm.current} className="input-base disabled:opacity-60" />
