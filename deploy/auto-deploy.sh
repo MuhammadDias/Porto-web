@@ -97,7 +97,7 @@ if [ "$BG" = "1" ]; then
   # Lepas ke background; lock dilepas dulu supaya proses anak bisa mengambilnya.
   flock -u 9; exec 9>&-
   sleep 0
-  nohup env PORTO_DEPLOY_COPY= bash "$REPO/deploy/auto-deploy.sh" --force \
+  nohup setsid env PORTO_DEPLOY_COPY= bash "$REPO/deploy/auto-deploy.sh" --force \
     >>"$LOG_DIR/cron.log" 2>&1 < /dev/null &
   echo "Deploy dimulai di background (commit: $(git log -1 --format='%h %s' "origin/$BRANCH"))."
   echo "Hasilnya dikirim ke Telegram dalam 3-10 menit. Log: $LOG_DIR/cron.log"
