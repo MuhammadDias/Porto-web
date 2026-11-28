@@ -12,8 +12,22 @@ const messages = {
       contact: 'Kontak',
       dashboard: 'Dashboard',
       logout: 'Keluar',
+      saved: 'Tersimpan',
+      skills: 'Keahlian',
+      openMenu: 'Buka menu',
+      closeMenu: 'Tutup menu',
+      language: 'Bahasa',
+      colorMode: 'Mode warna',
+      light: 'Terang',
+      dark: 'Gelap',
+      system: 'Sistem',
+      adminLogin: 'Login admin',
     },
     common: {
+      actionFailed: 'Aksi gagal, coba lagi.',
+      close: 'Tutup',
+      login: 'Login',
+      totalViews: 'Total dilihat',
       seeAll: 'Lihat semua',
       loading: 'Memuat...',
       loadingContent: 'Memuat konten',
@@ -75,6 +89,14 @@ const messages = {
       send: 'Kirim Pesan',
       success: 'Pesan berhasil dikirim',
       fail: 'Gagal mengirim pesan',
+      email: 'Email',
+      phone: 'Telepon',
+      location: 'Lokasi',
+      socials: 'Media sosial',
+      copyEmail: 'Salin email',
+      copied: 'Email disalin',
+      copyFailed: 'Gagal menyalin email',
+      ready: 'SIAP',
       interests: {
         uiux: 'Desain UI/UX',
         web: 'Desain Web',
@@ -97,6 +119,28 @@ const messages = {
       code: 'Code',
       viewLiveProject: 'Lihat Proyek Live',
       viewCode: 'Lihat Kode',
+      loginRequired: 'Login dulu untuk menyukai atau menyimpan proyek.',
+      bookmarked: 'Proyek disimpan',
+      bookmarkRemoved: 'Proyek dihapus dari simpanan',
+      like: 'Sukai proyek',
+      bookmark: 'Simpan proyek',
+      search: 'Cari proyek...',
+      sort: 'Urutkan',
+      newest: 'Terbaru',
+      oldest: 'Terlama',
+      showing: 'Menampilkan {from}-{to} dari {total} proyek',
+      prevPage: 'Halaman sebelumnya',
+      nextPage: 'Halaman berikutnya',
+      noResultsHint: 'Coba kata kunci atau filter lain.',
+      liked: 'Disukai',
+    },
+    saved: {
+      title: 'Proyek Tersimpan',
+      subtitle: 'Proyek yang sudah kamu tandai.',
+      empty: 'Belum ada proyek yang disimpan.',
+      loginPrompt: 'Login untuk melihat proyek tersimpan.',
+      loading: 'Memuat proyek tersimpan...',
+      failLoad: 'Gagal memuat proyek tersimpan.',
     },
     projectCategory: {
       back: 'Kembali ke Proyek',
@@ -125,8 +169,22 @@ const messages = {
       contact: 'Contact',
       dashboard: 'Dashboard',
       logout: 'Logout',
+      saved: 'Saved',
+      skills: 'Skills',
+      openMenu: 'Open menu',
+      closeMenu: 'Close menu',
+      language: 'Language',
+      colorMode: 'Color mode',
+      light: 'Light',
+      dark: 'Dark',
+      system: 'System',
+      adminLogin: 'Admin login',
     },
     common: {
+      actionFailed: 'Action failed, please try again.',
+      close: 'Close',
+      login: 'Login',
+      totalViews: 'Total views',
       seeAll: 'See all',
       loading: 'Loading...',
       loadingContent: 'Loading content',
@@ -188,6 +246,14 @@ const messages = {
       send: 'Send Message',
       success: 'Message sent successfully',
       fail: 'Failed to send message',
+      email: 'Email',
+      phone: 'Phone',
+      location: 'Location',
+      socials: 'Social links',
+      copyEmail: 'Copy email',
+      copied: 'Email copied',
+      copyFailed: 'Could not copy email',
+      ready: 'READY',
       interests: {
         uiux: 'UI/UX Design',
         web: 'Web Design',
@@ -210,6 +276,28 @@ const messages = {
       code: 'Code',
       viewLiveProject: 'View Live Project',
       viewCode: 'View Code',
+      loginRequired: 'Please log in to like or save projects.',
+      bookmarked: 'Project saved',
+      bookmarkRemoved: 'Project removed from saved',
+      like: 'Like project',
+      bookmark: 'Save project',
+      search: 'Search projects...',
+      sort: 'Sort',
+      newest: 'Newest',
+      oldest: 'Oldest',
+      showing: 'Showing {from}-{to} of {total} projects',
+      prevPage: 'Previous page',
+      nextPage: 'Next page',
+      noResultsHint: 'Try another keyword or filter.',
+      liked: 'Liked',
+    },
+    saved: {
+      title: 'Saved Projects',
+      subtitle: 'Projects you have bookmarked.',
+      empty: "You haven't saved any projects yet.",
+      loginPrompt: 'Log in to see your saved projects.',
+      loading: 'Loading saved projects...',
+      failLoad: 'Failed to load saved projects.',
     },
     projectCategory: {
       back: 'Back to Projects',
@@ -234,23 +322,42 @@ const messages = {
 
 const getByPath = (obj, path) => path.split('.').reduce((acc, key) => (acc && acc[key] !== undefined ? acc[key] : undefined), obj);
 
-export const LanguageProvider = ({ children }) => {
-  const [lang, setLang] = useState('id');
-
-  useEffect(() => {
+const readStoredLang = () => {
+  try {
     const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored === 'id' || stored === 'en') setLang(stored);
-  }, []);
+    return stored === 'id' || stored === 'en' ? stored : 'id';
+  } catch (error) {
+    return 'id';
+  }
+};
+
+const interpolate = (text, vars) =>
+  typeof text === 'string' ? text.replace(/\{(\w+)\}/g, (match, name) => (vars[name] !== undefined ? String(vars[name]) : match)) : text;
+
+export const LanguageProvider = ({ children }) => {
+  // Read synchronously so the first paint is already in the right language.
+  const [lang, setLang] = useState(readStoredLang);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, lang);
+    try {
+      localStorage.setItem(STORAGE_KEY, lang);
+    } catch (error) {
+      // Storage may be unavailable (private mode).
+    }
+    document.documentElement.lang = lang;
   }, [lang]);
 
   const value = useMemo(
     () => ({
       lang,
       setLang,
-      t: (key, fallback = '') => getByPath(messages[lang], key) ?? fallback,
+      /** t('key'), t('key', 'fallback') or t('key', { var: value }) */
+      t: (key, fallbackOrVars = '') => {
+        const vars = typeof fallbackOrVars === 'object' && fallbackOrVars !== null ? fallbackOrVars : null;
+        const fallback = vars ? key : fallbackOrVars;
+        const text = getByPath(messages[lang], key) ?? fallback;
+        return vars ? interpolate(text, vars) : text;
+      },
     }),
     [lang]
   );

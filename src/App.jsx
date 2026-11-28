@@ -1,150 +1,180 @@
-import React, { useEffect, useState } from 'react';
-import { BrowserRouter as Router, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import React, { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter as Router, Route, Routes, useLocation } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
+import { AnimatePresence } from 'framer-motion';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
-import DStatusLoader from './components/DStatusLoader';
-import Home from './pages/Home';
-import About from './pages/About';
-import Projects from './pages/Projects';
-import Contact from './pages/Contact';
-import ProjectCategory from './pages/ProjectCategory';
-import Project from './pages/Project';
-import StatusPage from './pages/StatusPage';
-import AdminDashboard from './admin/AdminDashboard';
-import ProtectedRoute from './admin/ProtectedRoute';
-import Login from './admin/Login';
-import ForgotPassword from './pages/ForgotPassword';
-import ResetPassword from './pages/ResetPassword';
-import SavedProjects from './pages/SavedProjects';
-import TestDither from './pages/TestDither';
-import { LanguageProvider, useLanguage } from './i18n';
-import { ThemeProvider as OriginalThemeProvider, useTheme } from './theme';
-import { ThemeProvider as AppThemeProvider, useAppTheme } from './context/ThemeContext';
-import './index.css';
-import { AnimatePresence } from 'framer-motion';
+import ThemeLoader from './components/ThemeLoader';
 import { AnimatedPage } from './components/AnimatedPage';
-import ErrorPage from './components/ErrorPage';
-import SpotifyPortfolio from './components/layouts/SpotifyPortfolio';
+import { LanguageProvider, useLanguage } from './i18n';
+import { ThemeProvider as ColorModeProvider, useTheme } from './theme';
+import { ThemeProvider as AppThemeProvider, useAppTheme } from './context/ThemeContext';
+import { AuthProvider } from './context/AuthContext';
+import './index.css';
 
-function AppContent() {
-  const location = useLocation();
-  const isAdminPage = location.pathname.startsWith('/admin');
-  const { t } = useLanguage();
+// Route-level code splitting: visitors never download the admin dashboard or
+// the layouts of themes that are not active.
+const Home = lazy(() => import('./pages/Home'));
+const About = lazy(() => import('./pages/About'));
+const Projects = lazy(() => import('./pages/Projects'));
+const Contact = lazy(() => import('./pages/Contact'));
+const ProjectCategory = lazy(() => import('./pages/ProjectCategory'));
+const Project = lazy(() => import('./pages/Project'));
+const StatusPage = lazy(() => import('./pages/StatusPage'));
+const SavedProjects = lazy(() => import('./pages/SavedProjects'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
+const ErrorPage = lazy(() => import('./components/ErrorPage'));
+const AdminDashboard = lazy(() => import('./admin/AdminDashboard'));
+const ProtectedRoute = lazy(() => import('./admin/ProtectedRoute'));
+const Login = lazy(() => import('./admin/Login'));
+const SpotifyPortfolio = lazy(() => import('./components/layouts/SpotifyPortfolio'));
+const MaterialPortfolio = lazy(() => import('./components/layouts/MaterialPortfolio'));
+
+const toastStyles = {
+  default: {
+    dark: { background: '#0b0b0b', color: '#ffffff', border: '1px solid rgba(255,255,255,0.35)' },
+    light: { background: '#ffffff', color: '#0f172a', border: '1px solid rgba(15,23,42,0.2)' },
+  },
+  spotify_ui: {
+    dark: { background: '#282828', color: '#ffffff', border: '1px solid #3e3e3e' },
+    light: { background: '#282828', color: '#ffffff', border: '1px solid #3e3e3e' },
+  },
+  material_ui: {
+    dark: { background: '#202b38', color: '#f1f5f9', border: '1px solid rgba(203,213,225,0.18)' },
+    light: { background: '#ffffff', color: '#0f172a', border: '1px solid rgba(100,116,139,0.3)' },
+  },
+};
+
+const toastAccent = { default: '#ff9a3c', spotify_ui: '#1db954', material_ui: '#0d9488' };
+
+function ThemedToaster() {
+  const { activeTheme } = useAppTheme();
   const { theme } = useTheme();
-  const [booting, setBooting] = useState(true);
-  const [loaderSpeedMs, setLoaderSpeedMs] = useState(1100);
-  const { activeTheme, loading: themeLoading } = useAppTheme();
-
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [location.pathname]);
-
-  useEffect(() => {
-    const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-
-    let delay = 350;
-    let speed = 1200;
-    if (!navigator.onLine) {
-      delay = 1300;
-      speed = 1600;
-    } else if (connection) {
-      const type = connection.effectiveType || '';
-      if (connection.saveData) {
-        delay = 1200;
-        speed = 1500;
-      } else if (type.includes('2g')) {
-        delay = 1400;
-        speed = 1700;
-      } else if (type.includes('3g') || (connection.rtt && connection.rtt > 250)) {
-        delay = 900;
-        speed = 1200;
-      } else {
-        delay = 160;
-        speed = 700;
-      }
-    } else {
-      delay = 220;
-      speed = 800;
-    }
-
-    setLoaderSpeedMs(speed);
-    const timer = window.setTimeout(() => setBooting(false), delay);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  if (booting || themeLoading) {
-    return (
-      <div className="min-h-screen px-4">
-        <DStatusLoader fullScreen label={t('common.loadingContent')} speedMs={loaderSpeedMs} />
-      </div>
-    );
-  }
-
-  const isAuthRoute = location.pathname.startsWith('/login') || location.pathname.startsWith('/register') || location.pathname.startsWith('/admin/login');
-
-  if (activeTheme === 'spotify_ui' && !isAdminPage && !isAuthRoute) {
-    return <SpotifyPortfolio />;
-  }
+  const palette = toastStyles[activeTheme] || toastStyles.default;
+  const style = palette[theme === 'light' ? 'light' : 'dark'];
 
   return (
-    <div className="app-shell min-h-screen flex flex-col">
+    <Toaster
+      position="top-center"
+      gutter={10}
+      toastOptions={{
+        duration: 3500,
+        style: {
+          ...style,
+          borderRadius: activeTheme === 'material_ui' ? '14px' : '12px',
+          fontSize: '14px',
+          maxWidth: 'min(92vw, 420px)',
+          boxShadow: '0 12px 32px rgba(0,0,0,0.18)',
+        },
+        success: { iconTheme: { primary: toastAccent[activeTheme] || toastAccent.default, secondary: style.background } },
+      }}
+    />
+  );
+}
+
+const isAuthPath = (pathname) =>
+  pathname.startsWith('/admin') || pathname.startsWith('/login') || pathname.startsWith('/register');
+
+function ClassicShell() {
+  const location = useLocation();
+  const { t } = useLanguage();
+  const isAdminPage = location.pathname.startsWith('/admin');
+
+  const page = (element) => (
+    <AnimatedPage>
+      <Suspense fallback={<ThemeLoader fullScreen={false} variant="default" />}>{element}</Suspense>
+    </AnimatedPage>
+  );
+
+  return (
+    <div className="app-shell flex min-h-screen flex-col">
       {!isAdminPage && <Navbar />}
       <main className="flex-1">
-        <AnimatePresence mode="wait">
+        <AnimatePresence mode="wait" initial={false} onExitComplete={() => window.scrollTo(0, 0)}>
           <Routes location={location} key={location.pathname}>
-            <Route path="/" element={<AnimatedPage><Home /></AnimatedPage>} />
-            <Route path="/about" element={<AnimatedPage><About /></AnimatedPage>} />
-            <Route path="/projects" element={<AnimatedPage><Projects /></AnimatedPage>} />
-            <Route path="/projects/:category" element={<AnimatedPage><ProjectCategory /></AnimatedPage>} />
-            <Route path="/project" element={<AnimatedPage><Project /></AnimatedPage>} />
-            <Route path="/contact" element={<AnimatedPage><Contact /></AnimatedPage>} />
-            <Route path="/offline" element={<AnimatedPage><StatusPage code="OFFLINE" title={t('status.offlineTitle')} message={t('status.offlineMessage')} retryLabel={t('status.retry')} homeLabel={t('common.backHome')} /></AnimatedPage>} />
-            <Route path="/405" element={<ErrorPage code="405" />} />
-            <Route path="/500" element={<ErrorPage code="500" />} />
-            <Route path="/admin/login" element={<AnimatedPage><Login /></AnimatedPage>} />
-            <Route path="/admin/forgot-password" element={<AnimatedPage><ForgotPassword /></AnimatedPage>} />
-            <Route path="/admin/reset-password" element={<AnimatedPage><ResetPassword /></AnimatedPage>} />
-            <Route path="/saved-projects" element={<AnimatedPage><SavedProjects /></AnimatedPage>} />
-
-            <Route path="/test" element={<AnimatedPage><TestDither /></AnimatedPage>} />
+            <Route path="/" element={page(<Home />)} />
+            <Route path="/about" element={page(<About />)} />
+            <Route path="/projects" element={page(<Projects />)} />
+            <Route path="/projects/:category" element={page(<ProjectCategory />)} />
+            <Route path="/project" element={page(<Project />)} />
+            <Route path="/contact" element={page(<Contact />)} />
+            <Route path="/saved-projects" element={page(<SavedProjects />)} />
+            <Route
+              path="/offline"
+              element={page(
+                <StatusPage
+                  code="OFFLINE"
+                  title={t('status.offlineTitle')}
+                  message={t('status.offlineMessage')}
+                  retryLabel={t('status.retry')}
+                  homeLabel={t('common.backHome')}
+                />
+              )}
+            />
+            <Route path="/405" element={page(<ErrorPage code="405" />)} />
+            <Route path="/500" element={page(<ErrorPage code="500" />)} />
+            <Route path="/admin/login" element={page(<Login />)} />
+            <Route path="/admin/forgot-password" element={page(<ForgotPassword />)} />
+            <Route path="/admin/reset-password" element={page(<ResetPassword />)} />
             <Route
               path="/admin"
-              element={
+              element={page(
                 <ProtectedRoute>
-                  <AnimatedPage><AdminDashboard /></AnimatedPage>
+                  <AdminDashboard />
                 </ProtectedRoute>
-              }
+              )}
             />
-            <Route path="*" element={<ErrorPage code="404" />} />
+            <Route path="*" element={page(<ErrorPage code="404" />)} />
           </Routes>
         </AnimatePresence>
       </main>
       {!isAdminPage && <Footer />}
-      <Toaster
-        position="top-right"
-        toastOptions={{
-          style: {
-            background: theme === 'light' ? '#ffffff' : '#000000',
-            color: theme === 'light' ? '#0f172a' : '#ffffff',
-            border: theme === 'light' ? '2px solid rgba(15,23,42,0.25)' : '2px solid rgba(255,255,255,0.65)',
-          },
-        }}
-      />
     </div>
+  );
+}
+
+function AppContent() {
+  const location = useLocation();
+  const { activeTheme, loading: themeLoading } = useAppTheme();
+  const useCustomLayout = !isAuthPath(location.pathname);
+
+  // Theme layouts render their own pages; reset scroll on every navigation.
+  useEffect(() => {
+    if (useCustomLayout && activeTheme !== 'default') window.scrollTo(0, 0);
+  }, [location.pathname, activeTheme, useCustomLayout]);
+
+  let content;
+  if (themeLoading) {
+    content = <ThemeLoader />;
+  } else if (activeTheme === 'spotify_ui' && useCustomLayout) {
+    content = <SpotifyPortfolio />;
+  } else if (activeTheme === 'material_ui' && useCustomLayout) {
+    content = <MaterialPortfolio />;
+  } else {
+    content = <ClassicShell />;
+  }
+
+  return (
+    <>
+      <Suspense fallback={<ThemeLoader />}>{content}</Suspense>
+      <ThemedToaster />
+    </>
   );
 }
 
 function App() {
   return (
     <AppThemeProvider>
-      <OriginalThemeProvider>
+      <ColorModeProvider>
         <LanguageProvider>
-          <Router>
-            <AppContent />
-          </Router>
+          <AuthProvider>
+            <Router>
+              <AppContent />
+            </Router>
+          </AuthProvider>
         </LanguageProvider>
-      </OriginalThemeProvider>
+      </ColorModeProvider>
     </AppThemeProvider>
   );
 }

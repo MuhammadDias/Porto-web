@@ -1,887 +1,454 @@
-import React, { useState, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
-import { COLORS } from "../shared/SpotifyConstants";
-import { SearchIcon, BellIcon, ChevronDownIcon, PlayIcon } from "../shared/SpotifyIcons";
-import Sidebar, { NAV_ITEMS } from "./Sidebar";
-import ProjectCard from "../projects/ProjectCard";
-import AboutSection from "../sections/AboutSection";
-import SkillsSection from "../sections/SkillsSection";
-import ContactSection from "../sections/ContactSection";
-import { 
-  Menu, 
-  User, 
-  Search, 
-  Folder, 
-  Eye, 
-  Heart, 
-  Rocket, 
-  Music, 
-  ExternalLink 
-} from "lucide-react";
-import { ICON_SIZE } from "../shared/IconConfig";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { FiExternalLink, FiEye, FiFolder, FiGithub, FiHeart, FiMenu, FiMusic, FiPlay, FiSearch, FiStar, FiUser, FiX } from 'react-icons/fi';
+import { useLanguage } from '../../i18n';
+import { useAuth } from '../../context/AuthContext';
+import { getProjects } from '../../supabase/projectApi';
+import { getProfile } from '../../supabase/profileApi';
+import { getSkills } from '../../supabase/skillsApi';
+import { getTotalViews, incrementViews } from '../../supabase/viewApi';
+import { checkIfLiked } from '../../supabase/likeApi';
+import { useModalBehavior } from '../../hooks/useModalBehavior';
+import ThemeLoader from '../ThemeLoader';
+import Sidebar, { NAV_ITEMS } from './Sidebar';
+import ProjectCard from '../projects/ProjectCard';
+import AboutSection from '../sections/AboutSection';
+import SkillsSection from '../sections/SkillsSection';
+import ContactSection from '../sections/ContactSection';
+import {
+  formatCategory,
+  formatCount,
+  normalizeCategory,
+  parseTags,
+  plainText,
+  projectHasCategory,
+  projectMatchesSearch,
+  safeExternalUrl,
+  splitBio,
+  splitCategories,
+  uniqueCategories,
+} from '../../utils/projectUtils';
+import './SpotifyPortfolio.css';
 
-import { supabase } from "../../supabase/client";
-import { getProjects } from "../../supabase/projectApi";
-import { getProfile } from "../../supabase/profileApi";
-import { getSkills } from "../../supabase/skillsApi";
-import { getTotalViews } from "../../supabase/viewApi";
-import { checkIfLiked } from "../../supabase/likeApi";
-import Tabs from "../shared/Tabs";
+const SKILL_TABS = ['all', 'frontend', 'backend', 'design', 'tools'];
+const SECTION_FOR_PATH = { '/': 'home', '/projects': 'projects', '/about': 'about', '/contact': 'contact', '/saved-projects': 'saved' };
+const MOBILE_QUERY = '(max-width: 991px)';
+const COLLAPSED_QUERY = '(min-width: 992px) and (max-width: 1199px)';
+
+const useMediaQuery = (query) => {
+  const [matches, setMatches] = useState(() => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : false));
+  useEffect(() => {
+    if (!window.matchMedia) return undefined;
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, [query]);
+  return matches;
+};
+
+function ProjectSheet({ project, onClose }) {
+  const { t } = useLanguage();
+  const closeRef = useRef(null);
+  useModalBehavior(Boolean(project), onClose);
+
+  useEffect(() => {
+    if (project) closeRef.current?.focus({ preventScroll: true });
+  }, [project]);
+
+  if (!project) return null;
+  const liveUrl = safeExternalUrl(project.project_url);
+  const codeUrl = safeExternalUrl(project.code);
+  const tags = parseTags(project.tags);
+  const categories = splitCategories(project.category);
+
+  return createPortal(
+    <div className="sp-modal-backdrop" onClick={onClose}>
+      <div className="sp-modal" role="dialog" aria-modal="true" aria-labelledby="sp-modal-title" onClick={(event) => event.stopPropagation()}>
+        <div className="sp-modal-handle" aria-hidden="true">
+          <span />
+        </div>
+        <button ref={closeRef} type="button" className="sp-modal-close" onClick={onClose} aria-label={t('common.close')}>
+          <FiX size={18} />
+        </button>
+        <div className="sp-modal-body">
+          {project.image_url && (
+            <div className="sp-modal-cover">
+              <img src={project.image_url} alt={project.title} />
+            </div>
+          )}
+          <span className="sp-badge">{categories.length ? categories.map(formatCategory).join(' · ') : t('common.uncategorized')}</span>
+          <h2 id="sp-modal-title">{project.title}</h2>
+          <p className="sp-modal-desc">{plainText(project.description) || t('common.noData')}</p>
+          {tags.length > 0 && (
+            <div className="sp-modal-tags">
+              {tags.map((tag) => (
+                <span key={tag}>{tag}</span>
+              ))}
+            </div>
+          )}
+          {(liveUrl || codeUrl) && (
+            <div className="sp-actions" style={{ justifyContent: 'flex-start' }}>
+              {liveUrl && (
+                <a className="sp-btn sp-btn-primary" href={liveUrl} target="_blank" rel="noopener noreferrer">
+                  <FiExternalLink /> {t('projects.viewLiveProject')}
+                </a>
+              )}
+              {codeUrl && (
+                <a className="sp-btn" href={codeUrl} target="_blank" rel="noopener noreferrer">
+                  <FiGithub /> {t('projects.viewCode')}
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
 
 export default function SpotifyPortfolio() {
-  const [activeNav, setActiveNav] = useState("home");
-  const [searchVal, setSearchVal] = useState("");
-  const [searchFocused, setSearchFocused] = useState(false);
-  const [filter, setFilter] = useState("All");
-  const [activeSkillTab, setActiveSkillTab] = useState("All");
-  const [activeSavedTab, setActiveSavedTab] = useState("All");
+  const { t, lang, setLang } = useLanguage();
+  const { user } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const isMobile = useMediaQuery(MOBILE_QUERY);
+  const isCollapsed = useMediaQuery(COLLAPSED_QUERY);
+
+  const [activeNav, setActiveNav] = useState(SECTION_FOR_PATH[location.pathname] || 'home');
+  const [searchVal, setSearchVal] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [activeSkillTab, setActiveSkillTab] = useState('all');
   const [selectedProject, setSelectedProject] = useState(null);
-  const modalContentRef = useRef(null);
-
-
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(typeof window !== 'undefined' ? window.innerWidth < 1200 && window.innerWidth >= 992 : false);
-  const [mobileView, setMobileView] = useState(typeof window !== 'undefined' ? window.innerWidth < 992 : false);
-  const containerRef = useRef(null);
-  const scrollRef = useRef(null);
-
   const [loading, setLoading] = useState(true);
-  const [currentUser, setCurrentUser] = useState(null);
   const [profile, setProfile] = useState(null);
   const [projects, setProjects] = useState([]);
   const [skills, setSkills] = useState([]);
   const [totalViews, setTotalViews] = useState(0);
+  const [likedIds, setLikedIds] = useState([]);
+  const scrollRef = useRef(null);
+  const scrollingTo = useRef(null);
+  const scrollTimer = useRef(null);
+  const navFromClick = useRef(false);
 
-  const PROJECT_TABS = ["All", ...new Set(projects.flatMap(p => (p.category ? p.category.split(',').map(c => c.trim()) : ['Uncategorized'])).filter(Boolean))];
-  const SKILL_TABS = ["All", "Frontend", "Backend", "Design", "Tools"];
-  const SAVED_TABS = ["All", "Liked"];
+  useEffect(() => () => window.clearTimeout(scrollTimer.current), []);
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        setCurrentUser(user);
-
-        const [profData, projData, skillsData, viewsCount] = await Promise.all([
-          getProfile(),
-          getProjects(),
-          getSkills(),
-          getTotalViews(),
-        ]);
-
-        let enrichedProjects = projData || [];
-        if (user) {
-          enrichedProjects = await Promise.all(
-            enrichedProjects.map(async (p) => {
-              const liked = await checkIfLiked(user.id, p.id);
-              return { ...p, liked };
-            })
-          );
-        }
-
-        setProfile(profData);
-        setProjects(enrichedProjects);
-        setSkills(skillsData || []);
-        setTotalViews(viewsCount || 0);
-      } catch (err) {
-        console.error("Error fetching Spotify data:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchData();
-  }, []);
+  const navItems = useMemo(() => NAV_ITEMS.filter((item) => !item.requiresUser || user), [user]);
 
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => {
-      const w = entry.contentRect.width;
-      setMobileView(w < 992);
-      setSidebarCollapsed(w < 1200 && w >= 992);
+    let active = true;
+    Promise.allSettled([getProfile(), getProjects(), getSkills(), getTotalViews()]).then(([profResult, projResult, skillResult, viewsResult]) => {
+      if (!active) return;
+      if (profResult.status === 'fulfilled') setProfile(profResult.value);
+      if (projResult.status === 'fulfilled') setProjects(projResult.value || []);
+      if (skillResult.status === 'fulfilled') setSkills(skillResult.value || []);
+      if (viewsResult.status === 'fulfilled') setTotalViews(viewsResult.value || 0);
+      setLoading(false);
     });
-    if (containerRef.current) {
-      const w = containerRef.current.getBoundingClientRect().width;
-      setMobileView(w < 992);
-      setSidebarCollapsed(w < 1200 && w >= 992);
-      observer.observe(containerRef.current);
-    }
-    return () => observer.disconnect();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  // Liked projects for the signed-in user (the "Saved" section).
+  useEffect(() => {
+    if (!user || !projects.length) {
+      setLikedIds([]);
+      return undefined;
+    }
+    let active = true;
+    Promise.all(projects.map((project) => checkIfLiked(user.id, project.id).then((liked) => (liked ? project.id : null), () => null))).then((ids) => {
+      if (active) setLikedIds(ids.filter(Boolean));
+    });
+    return () => {
+      active = false;
+    };
+  }, [user, projects]);
+
+  useEffect(() => {
+    if (!isMobile) setSidebarOpen(false);
+  }, [isMobile]);
+
+  useEffect(() => {
+    if (!sidebarOpen) return undefined;
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') setSidebarOpen(false);
+    };
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [sidebarOpen]);
+
+  const scrollToSection = useCallback((id, smooth = true) => {
+    const container = scrollRef.current;
+    if (!container) return;
+    setActiveNav(id);
+    // Ignore scroll-spy while the smooth scroll is running.
+    scrollingTo.current = id;
+    window.clearTimeout(scrollTimer.current);
+    scrollTimer.current = window.setTimeout(() => {
+      scrollingTo.current = null;
+    }, 800);
+    if (id === 'home') {
+      container.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
+      return;
+    }
+    const element = document.getElementById(`sp-${id}`);
+    if (element) container.scrollTo({ top: element.offsetTop - 16, behavior: smooth ? 'smooth' : 'auto' });
+  }, []);
+
+  // Deep links: /contact, /about, /projects... scroll to the matching section.
+  useEffect(() => {
+    if (loading) return;
+    if (navFromClick.current) {
+      // The click handler already scrolled to the exact section.
+      navFromClick.current = false;
+      return;
+    }
+    const section = location.pathname.startsWith('/projects') ? 'projects' : SECTION_FOR_PATH[location.pathname];
+    if (location.pathname.startsWith('/projects/')) {
+      const category = decodeURIComponent(location.pathname.split('/')[2] || '');
+      if (category) setFilter(category);
+    }
+    if (section) window.requestAnimationFrame(() => scrollToSection(section, location.pathname !== '/'));
+  }, [loading, location.pathname, scrollToSection]);
 
   const handleNavClick = (id) => {
-    setActiveNav(id);
-    if (id === 'home' && scrollRef.current) {
-        scrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-        return;
+    const item = NAV_ITEMS.find((navItem) => navItem.id === id);
+    setSidebarOpen(false);
+    if (item && item.path !== location.pathname) {
+      navFromClick.current = true;
+      navigate(item.path);
     }
-    const element = document.getElementById(id);
-    if (element && scrollRef.current) {
-        const top = element.offsetTop - 80;
-        scrollRef.current.scrollTo({ top, behavior: 'smooth' });
-    }
+    scrollToSection(id);
   };
 
-  const handleOpenProjectDetail = (project) => {
-    setSelectedProject(project);
-    // Track view
-    import('../../supabase/viewApi').then(api => {
-      if (api.incrementViews) api.incrementViews(project.id).catch(() => {});
+  const handleScroll = (event) => {
+    if (scrollingTo.current) return;
+    const scrollTop = event.currentTarget.scrollTop;
+    const ids = navItems.map((item) => item.id);
+    let current = 'home';
+    ids.forEach((id) => {
+      if (id === 'home') return;
+      const element = document.getElementById(`sp-${id}`);
+      if (element && scrollTop >= element.offsetTop - 160) current = id;
     });
+    if (current !== activeNav) setActiveNav(current);
   };
 
-  useEffect(() => {
-    if (selectedProject && modalContentRef.current) {
-      modalContentRef.current.scrollTop = 0;
-    }
-  }, [selectedProject]);
+  const openProject = useCallback((project) => {
+    setSelectedProject(project);
+    setSidebarOpen(false);
+    incrementViews(project.id).catch(() => {});
+  }, []);
+  const closeProject = useCallback(() => setSelectedProject(null), []);
 
-  const filtered = projects.filter((p) => {
-    const title = p.title || '';
-    const subtitle = p.subtitle || p.description || '';
-    const matchesSearch =
-      title.toLowerCase().includes(searchVal.toLowerCase()) ||
-      subtitle.toLowerCase().includes(searchVal.toLowerCase());
-    const cats = p.category ? p.category.split(',').map(c => c.trim().toLowerCase().replace(/\s/g, '')) : ['uncategorized'];
-    const matchesFilter = filter === "All" || cats.includes(filter.toLowerCase().replace(/\s/g, ''));
-    return matchesSearch && matchesFilter;
-  });
+  const projectTabs = useMemo(() => ['all', ...uniqueCategories(projects)], [projects]);
+  const filtered = useMemo(() => projects.filter((project) => projectHasCategory(project, filter) && projectMatchesSearch(project, searchVal)), [projects, filter, searchVal]);
+  const filteredSkills = skills.filter((skill) => activeSkillTab === 'all' || normalizeCategory(skill.category) === activeSkillTab);
+  const likedProjects = projects.filter((project) => likedIds.includes(project.id));
+  const { role, description } = splitBio(profile?.bio);
 
-  const filteredSkills = skills.filter((s) =>
-    activeSkillTab === "All" || (s.category || '').toLowerCase() === activeSkillTab.toLowerCase()
-  );
-
-  const savedProjects = projects.filter((p) => p.liked);
-  const filteredSaved = activeSavedTab === "All" ? savedProjects : savedProjects;
-
-  const initials = profile?.name ? profile.name.charAt(0) : "U";
-
-  // Check section visibility on scroll to update active nav
-  const handleScroll = (e) => {
-    const scrollTop = e.target.scrollTop;
-    const sections = ['home', 'projects', 'about', 'skills', 'contact'];
-    
-    // Simple logic to find active section depending on scroll position
-    for (let i = sections.length - 1; i >= 0; i--) {
-        const sec = sections[i];
-        if (sec === 'home' && scrollTop < 300) {
-            setActiveNav('home');
-            break;
-        }
-        const el = document.getElementById(sec);
-        if (el && scrollTop >= el.offsetTop - 200) {
-            setActiveNav(sec);
-            break;
-        }
-    }
+  const handleSearch = (event) => {
+    setSearchVal(event.target.value);
+    if (event.target.value && activeNav !== 'projects') scrollToSection('projects');
   };
 
-  if (loading) {
-    return (
-        <div style={{ background: COLORS.bg, height: "100vh", display: "flex", alignItems: "center", justifyContent: "center", color: COLORS.white }}>
-            Loading Portfolio...
-        </div>
-    );
-  }
+  if (loading) return <ThemeLoader variant="spotify_ui" />;
+
+  const stats = [
+    { label: t('home.recentProjects'), value: formatCount(projects.length), icon: <FiFolder size={20} /> },
+    { label: t('common.totalViews'), value: formatCount(totalViews), icon: <FiEye size={20} /> },
+    user ? { label: t('projects.liked'), value: formatCount(likedProjects.length), icon: <FiHeart size={20} /> } : { label: t('about.skills'), value: formatCount(skills.length), icon: <FiStar size={20} /> },
+    { label: 'Years Active', value: '3+', icon: <FiPlay size={20} /> },
+  ];
 
   return (
-    <>
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&display=swap');
-        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-        html, body, #root {
-            margin: 0;
-            padding: 0;
-            height: 100%;
-            overflow-x: hidden;
-            max-width: 100vw;
-        }
-        ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
-        ::-webkit-scrollbar-thumb:hover { background: #555; }
-      `}</style>
+    <div className="sp-root">
+      <Sidebar
+        items={navItems}
+        activeNav={activeNav}
+        onNavClick={handleNavClick}
+        collapsed={isCollapsed}
+        open={sidebarOpen}
+        profile={profile}
+        recentProjects={projects}
+        isMobile={isMobile}
+        onClose={() => setSidebarOpen(false)}
+        onOpenProject={openProject}
+      />
+      {isMobile && <div className={`sp-overlay${sidebarOpen ? ' is-visible' : ''}`} onClick={() => setSidebarOpen(false)} aria-hidden="true" />}
 
-      <div
-        ref={containerRef}
-        style={{
-          fontFamily: "'Sora', sans-serif",
-          background: COLORS.bg,
-          color: COLORS.white,
-          height: "100vh",
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-          width: "100%",
-          maxWidth: "100vw",
-          position: "relative"
-        }}
-      >
-        <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-          {/* Sidebar Container */}
-          <div
-            style={{
-              position: mobileView ? 'fixed' : 'relative',
-              top: 0,
-              left: 0,
-              height: '100vh',
-              width: mobileView ? '260px' : 'auto',
-              background: '#000',
-              zIndex: 1000,
-              transform: mobileView
-                ? sidebarOpen
-                  ? 'translateX(0)'
-                  : 'translateX(-100%)'
-                : 'none',
-              transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-            }}
-          >
-            <Sidebar
-              activeNav={activeNav}
-              onNavClick={(id) => {
-                handleNavClick(id);
-                if (mobileView) setSidebarOpen(false);
-              }}
-              collapsed={sidebarCollapsed}
-              profile={profile}
-              recentProjects={projects} // simplistic passing of all projects
-              isMobile={mobileView}
-              onClose={() => setSidebarOpen(false)}
-            />
+      <div className="sp-main">
+        <header className="sp-topbar">
+          {isMobile && (
+            <button type="button" className="sp-icon-btn" onClick={() => setSidebarOpen(true)} aria-label={t('nav.openMenu')} aria-expanded={sidebarOpen}>
+              <FiMenu size={20} />
+            </button>
+          )}
+          <label className="sp-search">
+            <FiSearch size={18} aria-hidden="true" />
+            <span className="sr-only">{t('projects.search')}</span>
+            <input type="search" placeholder={t('projects.search')} value={searchVal} onChange={handleSearch} />
+          </label>
+          <span className="sp-spacer" />
+          <div className="sp-lang" role="group" aria-label={t('nav.language')}>
+            {['id', 'en'].map((code) => (
+              <button key={code} type="button" className={lang === code ? 'is-active' : ''} aria-pressed={lang === code} onClick={() => setLang(code)}>
+                {code.toUpperCase()}
+              </button>
+            ))}
           </div>
+          <Link className="sp-user" to={user ? '/admin' : '/admin/login'} title={user ? t('nav.dashboard') : t('nav.adminLogin')}>
+            <span className="sp-avatar">{user?.email ? user.email.charAt(0).toUpperCase() : <FiUser size={14} />}</span>
+            {!isMobile && <span>{user ? t('nav.dashboard') : t('common.login')}</span>}
+          </Link>
+        </header>
 
-          {/* Mobile Overlay */}
-          {mobileView && sidebarOpen && (
-            <div
-              onClick={() => setSidebarOpen(false)}
-              style={{
-                position: 'fixed',
-                inset: 0,
-                background: 'rgba(0,0,0,0.5)',
-                backdropFilter: 'blur(4px)',
-                zIndex: 999,
-                animation: 'fadeIn 0.2s ease',
-              }}
-            >
-              <style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }`}</style>
+        <div className="sp-scroll" ref={scrollRef} onScroll={handleScroll}>
+          <section className="sp-section" id="sp-home">
+            <div className="sp-hero">
+              <div className="sp-hero-row">
+                <div className="sp-hero-cover">{profile?.avatar_url ? <img src={profile.avatar_url} alt={profile.name || ''} /> : <FiUser size={56} />}</div>
+                <div style={{ minWidth: 0 }}>
+                  <p className="sp-eyebrow">Portfolio</p>
+                  <h1>{profile?.name || t('home.headline')}</h1>
+                  <p className="sp-hero-role">{role || t('home.role')}</p>
+                  <p className="sp-hero-desc">{description || t('home.description')}</p>
+                  <p className="sp-hero-meta">
+                    <strong>{projects.length}</strong> {t('projectCategory.projectsCount')} · <strong>{formatCount(totalViews)}</strong> {t('common.totalViews').toLowerCase()}
+                  </p>
+                </div>
+              </div>
+              <div className="sp-hero-actions">
+                <button type="button" className="sp-btn sp-btn-primary" onClick={() => handleNavClick('projects')}>
+                  <FiPlay fill="currentColor" /> {t('home.viewProjects')}
+                </button>
+                <button type="button" className="sp-btn" onClick={() => handleNavClick('contact')}>
+                  {t('home.contactMe')}
+                </button>
+              </div>
             </div>
+          </section>
+
+          <section className="sp-section" id="sp-projects">
+            <div className="sp-section-head">
+              <div>
+                <h2>{t('nav.projects')}</h2>
+                <p>
+                  {filtered.length} / {projects.length} {t('projectCategory.projectsCount')}
+                </p>
+              </div>
+            </div>
+            <div className="sp-tabs" role="group" aria-label={t('nav.projects')}>
+              {projectTabs.map((tab) => {
+                const isActive = normalizeCategory(filter) === normalizeCategory(tab);
+                return (
+                  <button key={tab} type="button" className={`sp-tab${isActive ? ' is-active' : ''}`} aria-pressed={isActive} onClick={() => setFilter(tab)}>
+                    {tab === 'all' ? t('projects.all') : formatCategory(tab)}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="sp-grid">
+              {filtered.length > 0 ? (
+                filtered.map((project, index) => <ProjectCard key={project.id} project={project} index={index} onSelect={openProject} />)
+              ) : (
+                <div className="sp-empty">
+                  <FiSearch size={32} />
+                  <strong>{t('projects.noProjects')}</strong>
+                  {t('projects.noResultsHint')}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {user && (
+            <section className="sp-section" id="sp-saved">
+              <div className="sp-section-head">
+                <h2>{t('projects.liked')}</h2>
+              </div>
+              <div className="sp-grid">
+                {likedProjects.length > 0 ? (
+                  likedProjects.map((project, index) => <ProjectCard key={`liked-${project.id}`} project={project} index={index} onSelect={openProject} />)
+                ) : (
+                  <div className="sp-empty">{t('saved.empty')}</div>
+                )}
+              </div>
+            </section>
           )}
 
-          {/* Overlay Background for Mobile */}
-          <div
-            onClick={() => setSidebarOpen(false)}
-            style={{
-              position: 'fixed',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              background: 'rgba(0,0,0,0.6)',
-              zIndex: 999,
-              opacity: (mobileView && sidebarOpen) ? 1 : 0,
-              pointerEvents: (mobileView && sidebarOpen) ? 'auto' : 'none',
-              transition: 'opacity 0.3s ease'
-            }}
-          />
-
-          {/* Main area */}
-          <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-            {/* Top bar */}
-            <div
-              style={{
-                height: "64px",
-                background: "rgba(18,18,18,0.95)",
-                backdropFilter: "blur(12px)",
-                borderBottom: `1px solid ${COLORS.border}`,
-                display: "flex",
-                alignItems: "center",
-                padding: mobileView ? "0 12px" : "0 24px",
-                gap: mobileView ? "8px" : "16px",
-                flexShrink: 0,
-                position: "sticky",
-                top: 0,
-                zIndex: 10,
-              }}
-            >
-              {/* Hamburger Toggle (Mobile) */}
-              {mobileView && (
-                <button
-                  onClick={() => setSidebarOpen(true)}
-                  style={{
-                    width: '36px',
-                    height: '36px',
-                    borderRadius: '8px',
-                    background: '#1a1a1a',
-                    border: 'none',
-                    color: 'white',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: 'pointer',
-                    flexShrink: 0,
-                  }}
-                >
-                  <Menu size={24} />
-                </button>
-              )}
-
-              {/* Search */}
-              <div
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  maxWidth: "480px",
-                  position: "relative",
-                }}
-              >
-                <div
-                  style={{
-                    position: "absolute",
-                    left: "14px",
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    color: searchFocused ? COLORS.accent : COLORS.muted,
-                    transition: "color 0.2s",
-                    pointerEvents: "none",
-                  }}
-                >
-                  <SearchIcon />
-                </div>
-                <input
-                  type="text"
-                  placeholder="Search projects…"
-                  value={searchVal}
-                  onChange={(e) => setSearchVal(e.target.value)}
-                  onFocus={() => setSearchFocused(true)}
-                  onBlur={() => setSearchFocused(false)}
-                  style={{
-                    width: "100%",
-                    height: "40px",
-                    background: COLORS.bgCard,
-                    border: `1px solid ${searchFocused ? COLORS.accent : "transparent"}`,
-                    borderRadius: "24px",
-                    padding: "0 16px 0 40px",
-                    color: COLORS.white,
-                    fontFamily: "'Sora', sans-serif",
-                    fontSize: "14px",
-                    outline: "none",
-                    transition: "border-color 0.2s, box-shadow 0.2s",
-                    boxShadow: searchFocused ? `0 0 0 3px rgba(29,185,84,0.15)` : "none",
-                  }}
-                />
+          <div className="sp-stats">
+            {stats.map((stat) => (
+              <div className="sp-stat" key={stat.label}>
+                {stat.icon}
+                <strong>{stat.value}</strong>
+                <small>{stat.label}</small>
               </div>
+            ))}
+          </div>
 
-              <div style={{ flex: 1 }} />
-
-              {/* Notification bell */}
-              <button
-                style={{
-                  width: "40px",
-                  height: "40px",
-                  borderRadius: "50%",
-                  background: COLORS.bgCard,
-                  border: `1px solid ${COLORS.border}`,
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: COLORS.muted,
-                  transition: "color 0.15s, background 0.15s",
-                  flexShrink: 0,
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.color = COLORS.white;
-                  e.currentTarget.style.background = COLORS.border;
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = COLORS.muted;
-                  e.currentTarget.style.background = COLORS.bgCard;
-                }}
-              >
-                <BellIcon />
-              </button>
-
-              {/* User menu */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  padding: "6px 12px 6px 6px",
-                  background: COLORS.bgCard,
-                  border: `1px solid ${COLORS.border}`,
-                  borderRadius: "24px",
-                  cursor: "pointer",
-                  transition: "background 0.15s",
-                  flexShrink: 0,
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.border)}
-                onMouseLeave={(e) => (e.currentTarget.style.background = COLORS.bgCard)}
-              >
-                <div
-                  style={{
-                    width: "28px",
-                    height: "28px",
-                    borderRadius: "50%",
-                    background: `linear-gradient(135deg, ${COLORS.accent}, #17a844)`,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontWeight: 800,
-                    fontSize: "11px",
-                    color: COLORS.bg,
-                    overflow: 'hidden'
-                  }}
-                >
-                    {currentUser?.user_metadata?.avatar_url ? (
-                        <img src={currentUser.user_metadata.avatar_url} alt="" style={{width: '100%', height: '100%', objectFit: 'cover'}}/>
-                    ) : (
-                        (currentUser?.email?.charAt(0) || initials).toUpperCase()
-                    )}
-                </div>
-                {!mobileView && (
-                  <span style={{ fontSize: "13px", fontWeight: 600, color: COLORS.white, maxWidth: '100px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {currentUser?.email ? currentUser.email.split('@')[0] : 'Guest'}
-                  </span>
-                )}
-                <span style={{ color: COLORS.muted }}>
-                  <ChevronDownIcon />
-                </span>
-              </div>
-            </div>
-
-            {/* Scrollable content */}
-            <div
-              ref={scrollRef}
-              onScroll={handleScroll}
-              style={{
-                flex: 1,
-                overflowY: "auto",
-                overflowX: "hidden",
-                width: "100%",
-                maxWidth: "100%",
-                boxSizing: "border-box",
-                padding: mobileView ? "20px 12px 80px" : "32px",
-              }}
-            >
-              <div id="home">
-                  {/* Hero section */}
-                  <div
-                    style={{
-                      borderRadius: "16px",
-                      background: `linear-gradient(135deg, #0d2b1a 0%, #121212 60%)`,
-                      border: `1px solid rgba(29,185,84,0.15)`,
-                      padding: mobileView ? "24px 16px" : "40px",
-                      marginBottom: "32px",
-                      position: "relative",
-                      overflow: "hidden",
-                    }}
-                  >
-                    {/* Decorative blobs */}
-                    <div style={{ position: "absolute", top: "-40px", right: "-40px", width: "200px", height: "200px", borderRadius: "50%", background: "rgba(29,185,84,0.06)", pointerEvents: "none" }} />
-                    <div style={{ position: "absolute", bottom: "-60px", right: "80px", width: "160px", height: "160px", borderRadius: "50%", background: "rgba(29,185,84,0.04)", pointerEvents: "none" }} />
-
-                    <div style={{ display: "flex", alignItems: "flex-end", gap: "20px", flexWrap: "wrap" }}>
-                      <div
-                        style={{
-                          width: mobileView ? "64px" : "80px",
-                          height: mobileView ? "64px" : "80px",
-                          borderRadius: "12px",
-                          background: `linear-gradient(135deg, ${COLORS.accent} 0%, #17a844 100%)`,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontSize: mobileView ? "30px" : "36px",
-                          flexShrink: 0,
-                          boxShadow: `0 8px 32px rgba(29,185,84,0.3)`,
-                          overflow: "hidden"
-                        }}
-                      >
-                         {profile?.avatar_url ? (
-                            <img src={profile.avatar_url} alt={profile.name} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
-                         ) : <User size={mobileView ? 40 : 64} />}
-                      </div>
-                      <div style={{ flex: 1, minWidth: "180px" }}>
-                        <div style={{ fontSize: "11px", fontWeight: 700, color: COLORS.accent, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: "6px" }}>
-                          Portfolio
-                        </div>
-                        <h1 style={{ fontFamily: "'Sora', sans-serif", fontWeight: 800, fontSize: mobileView ? "28px" : "42px", color: COLORS.white, letterSpacing: "-0.03em", lineHeight: 1.1, marginBottom: "8px" }}>
-                          {profile?.name || "Developer"}
-                        </h1>
-                        <p style={{ fontSize: "14px", color: COLORS.muted, lineHeight: 1.6, maxWidth: "480px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {profile?.bio || "Welcome to my portfolio"} <br/>
-                          {projects.length} projects · {totalViews} total views
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* CTA buttons */}
-                    <div style={{ marginTop: "24px", display: "flex", gap: "12px", flexWrap: "wrap" }}>
-                      <button
-                        onClick={() => handleNavClick("projects")}
-                        style={{
-                          height: "44px", padding: "0 28px", background: COLORS.accent, border: "none", borderRadius: "24px",
-                          color: COLORS.bg, fontFamily: "'Sora', sans-serif", fontWeight: 700, fontSize: "14px",
-                          cursor: "pointer", letterSpacing: "-0.01em", transition: "background 0.15s, transform 0.1s",
-                          display: "flex", alignItems: "center", gap: "8px",
-                        }}
-                        onMouseEnter={(e) => { e.currentTarget.style.background = COLORS.accentHover; e.currentTarget.style.transform = "scale(1.02)"; }}
-                        onMouseLeave={(e) => { e.currentTarget.style.background = COLORS.accent; e.currentTarget.style.transform = "scale(1)"; }}
-                      >
-                        <PlayIcon /> View All Work
-                      </button>
-                      <button
-                        onClick={() => handleNavClick("contact")}
-                        style={{
-                          height: "44px", padding: "0 24px", background: "transparent", border: `1px solid rgba(255,255,255,0.3)`,
-                          borderRadius: "24px", color: COLORS.white, fontFamily: "'Sora', sans-serif", fontWeight: 600,
-                          fontSize: "14px", cursor: "pointer", transition: "border-color 0.15s, background 0.15s",
-                        }}
-                        onMouseEnter={(e) => { e.currentTarget.style.borderColor = "rgba(255,255,255,0.6)"; e.currentTarget.style.background = "rgba(255,255,255,0.05)"; }}
-                        onMouseLeave={(e) => { e.currentTarget.style.borderColor = "rgba(255,255,255,0.3)"; e.currentTarget.style.background = "transparent"; }}
-                      >
-                        Contact Me
-                      </button>
-                    </div>
-                  </div>
-              </div>
-
-              <div id="projects" style={{ paddingTop: "64px", marginTop: "-64px" }}>
-                  {/* Section header */}
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "16px", flexWrap: "wrap", gap: "12px" }}>
-                    <div>
-                      <h2 style={{ fontFamily: "'Sora', sans-serif", fontWeight: 800, fontSize: "22px", color: COLORS.white, letterSpacing: "-0.02em" }}>
-                        Projects
-                      </h2>
-                      <p style={{ fontSize: "13px", color: COLORS.muted, marginTop: "2px" }}>
-                        {filtered.length} of {projects.length} projects
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Category Tabs */}
-                  <Tabs
-                    tabs={PROJECT_TABS}
-                    activeTab={filter}
-                    setActiveTab={setFilter}
+          <section className="sp-section" id="sp-about">
+            <div className="sp-panel">
+              <div className="sp-about-grid">
+                <AboutSection profile={profile} onContact={() => handleNavClick('contact')} />
+                <div className="sp-playlist">
+                  <h3>
+                    <FiMusic size={18} /> My Playlist
+                  </h3>
+                  <iframe
+                    title="Spotify Playlist"
+                    src="https://open.spotify.com/embed/playlist/0ESQAXfvKpcF6cPzQup8PN"
+                    allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                    loading="lazy"
                   />
-
-                  {/* Project grid */}
-                  <div style={{ marginTop: "16px", width: "100%", boxSizing: "border-box", padding: mobileView ? "0 4px" : "0" }}>
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: mobileView ? "1fr" : "repeat(4, 1fr)",
-                        gap: "16px",
-                        width: "100%",
-                        boxSizing: "border-box"
-                      }}
-                    >
-                      {filtered.length > 0 ? (
-                        filtered.map((project, i) => (
-                          <ProjectCard 
-                            key={project.id} 
-                            project={project} 
-                            index={i} 
-                            currentUser={currentUser} 
-                            mobileView={mobileView}
-                            onSelect={handleOpenProjectDetail}
-                          />
-                        ))
-                      ) : (
-                        <div
-                          style={{
-                            textAlign: "center",
-                            padding: "40px 20px",
-                            opacity: 0.5,
-                            gridColumn: "1 / -1"
-                          }}
-                        >
-                          <div style={{ display: "flex", justifyContent: "center", marginBottom: "12px" }}>
-                            <Search size={40} />
-                          </div>
-                          <div style={{ fontSize: "16px", fontWeight: 600 }}>No results found</div>
-                          <div style={{ fontSize: "13px", color: COLORS.muted, marginTop: "4px" }}>
-                            Check the spelling or try another filter
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-              </div>
-
-              {/* Saved Section */}
-              <div id="saved" style={{ paddingTop: "64px", marginTop: "32px" }}>
-                  <div style={{ display: "flex", alignItems: "center", marginBottom: "16px" }}>
-                    <h2 style={{ fontFamily: "'Sora', sans-serif", fontWeight: 800, fontSize: "22px", color: COLORS.white, letterSpacing: "-0.02em" }}>
-                      Saved Projects
-                    </h2>
-                  </div>
-                  <div style={{ marginBottom: "20px" }}>
-                    <Tabs tabs={SAVED_TABS} activeTab={activeSavedTab} setActiveTab={setActiveSavedTab} />
-                  </div>
-                  <div style={{ marginTop: "16px", width: "100%", boxSizing: "border-box" }}>
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: mobileView ? "1fr" : "repeat(4, 1fr)",
-                        gap: "16px",
-                        width: "100%",
-                        boxSizing: "border-box"
-                      }}
-                    >
-                      {filteredSaved.length > 0 ? (
-                        filteredSaved.map((project, i) => (
-                          <ProjectCard 
-                            key={`saved-${project.id}`} 
-                            project={project} 
-                            index={i} 
-                            currentUser={currentUser} 
-                            mobileView={mobileView}
-                            onSelect={handleOpenProjectDetail}
-                          />
-                        ))
-                      ) : (
-                        <div style={{ gridColumn: "1 / -1", textAlign: "center", padding: "40px 20px", background: COLORS.bgCard, borderRadius: '12px', border: `1px solid ${COLORS.border}` }}>
-                          <p style={{ color: COLORS.muted, fontSize: '14px' }}>No saved projects yet. Click the heart icon to save!</p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-              </div>
-
-              {/* Stats strip */}
-              <div style={{ marginTop: "40px", display: "grid", gridTemplateColumns: mobileView ? "1fr" : "repeat(4, 1fr)", gap: "12px" }}>
-                {[
-                  { label: "Total Projects", value: projects.length.toString(), icon: <Folder size={20} /> },
-                  { label: "Total Views", value: totalViews >= 1000 ? `${(totalViews / 1000).toFixed(1)}k` : totalViews.toString(), icon: <Eye size={20} /> },
-                  { label: "Liked Projects", value: projects.filter(p => p.liked).length.toString(), icon: <Heart size={20} /> },
-                  { label: "Years Active", value: "3+", icon: <Rocket size={20} /> },
-                ].map((stat) => (
-                  <div key={stat.label} style={{ background: COLORS.bgCard, borderRadius: "12px", padding: "20px", border: `1px solid ${COLORS.border}`, display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
-                    <div style={{ color: COLORS.accent, marginBottom: "8px" }}>{stat.icon}</div>
-                    <div style={{ fontFamily: "'Sora', sans-serif", fontWeight: 800, fontSize: "22px", color: COLORS.white, letterSpacing: "-0.02em" }}>{stat.value}</div>
-                    <div style={{ fontSize: "12px", color: COLORS.muted, marginTop: "4px" }}>{stat.label}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div
-                style={{
-                  background: "#181818",
-                  borderRadius: "16px",
-                  padding: mobileView ? "16px" : "24px",
-                  border: "1px solid #222",
-                  marginTop: "32px",
-                  boxSizing: "border-box"
-                }}
-              >
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: mobileView ? "1fr" : "2fr 1fr",
-                    gap: "24px",
-                    alignItems: "start"
-                  }}
-                >
-                  {/* LEFT: ABOUT */}
-                  <div style={{ alignSelf: "start" }}>
-                    <AboutSection profile={profile} mobileView={mobileView} />
-                  </div>
-
-                  {/* RIGHT: PLAYLIST */}
-                  <div style={{ width: "100%", alignSelf: "start" }}>
-                    <h3 style={{
-                      fontFamily: "'Sora', sans-serif",
-                      fontSize: "16px",
-                      fontWeight: 700,
-                      color: COLORS.white,
-                      marginBottom: "12px",
-                      marginTop: 0, // Reset any potential browser default
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "8px"
-                    }}>
-                      <Music size={18} />
-                      <span>My Playlist</span>
-                    </h3>
-                    <iframe
-                      title="Spotify Playlist"
-                      src="https://open.spotify.com/embed/playlist/0ESQAXfvKpcF6cPzQup8PN"
-                      width="100%"
-                      height="352"
-                      style={{ borderRadius: "12px", border: "none", maxWidth: "100%", display: "block" }}
-                      allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                      loading="lazy"
-                    />
-                  </div>
                 </div>
               </div>
-
-              <div style={{ paddingTop: "64px", marginTop: "32px" }}>
-                <div style={{ display: "flex", alignItems: "center", marginBottom: "16px" }}>
-                  <h2 style={{ fontFamily: "'Sora', sans-serif", fontWeight: 800, fontSize: "22px", color: COLORS.white, letterSpacing: "-0.02em" }}>
-                    Top Skills
-                  </h2>
-                </div>
-                <div style={{ marginBottom: "24px" }}>
-                  <Tabs tabs={SKILL_TABS} activeTab={activeSkillTab} setActiveTab={setActiveSkillTab} />
-                </div>
-              </div>
-              <div style={{ marginTop: "12px" }}>
-                <SkillsSection skills={filteredSkills} mobileView={mobileView} />
-              </div>
-
-              <ContactSection mobileView={mobileView} />
             </div>
-          </div>
-        </div>
+          </section>
 
-        {/* Mobile bottom nav */}
-        {mobileView && (
-          <div
-            style={{
-              position: "fixed",
-              bottom: 0,
-              left: 0,
-              right: 0,
-              height: "64px",
-              background: "rgba(0,0,0,0.95)",
-              backdropFilter: "blur(12px)",
-              borderTop: `1px solid ${COLORS.border}`,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-around",
-              zIndex: 100,
-            }}
-          >
-            {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-              const active = activeNav === id;
-              return (
-                <button
-                  key={id}
-                  onClick={() => handleNavClick(id)}
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    gap: "4px",
-                    background: "none",
-                    border: "none",
-                    cursor: "pointer",
-                    color: active ? COLORS.accent : COLORS.muted,
-                    fontFamily: "'Sora', sans-serif",
-                    fontSize: "10px",
-                    fontWeight: active ? 700 : 500,
-                    padding: "8px 16px",
-                    transition: "color 0.15s",
-                  }}
-                >
-                  <Icon />
-                  {label}
+          <section className="sp-section" id="sp-skills">
+            <div className="sp-section-head">
+              <h2>{t('home.coreSkills')}</h2>
+            </div>
+            <div className="sp-tabs" role="group" aria-label={t('about.skills')}>
+              {SKILL_TABS.map((tab) => (
+                <button key={tab} type="button" className={`sp-tab${activeSkillTab === tab ? ' is-active' : ''}`} aria-pressed={activeSkillTab === tab} onClick={() => setActiveSkillTab(tab)}>
+                  {tab === 'all' ? t('projects.all') : tab.charAt(0).toUpperCase() + tab.slice(1)}
                 </button>
-              );
-            })}
-          </div>
-        )}
+              ))}
+            </div>
+            <SkillsSection skills={filteredSkills} />
+          </section>
+
+          <section className="sp-section" id="sp-contact">
+            <ContactSection />
+          </section>
+
+          <footer className="sp-footer">
+            © {new Date().getFullYear()} Muhammad Dias Al Izzat · {t('common.copyright')}
+          </footer>
+        </div>
       </div>
 
-      {/* Project Detail Modal */}
-      {selectedProject && createPortal(
-        <div
-          onClick={() => setSelectedProject(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 9999,
-            background: 'rgba(0,0,0,0.85)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'flex-end',
-            justifyContent: 'center',
-            animation: 'overlayIn 0.25s ease',
-          }}
-        >
-          <style>{`
-            @keyframes overlayIn { from { opacity: 0; } to { opacity: 1; } }
-            @keyframes sheetUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
-          `}</style>
-          <div
-            onClick={e => e.stopPropagation()}
-            style={{
-              position: 'relative',
-              background: '#181818',
-              borderRadius: '20px 20px 0 0',
-              width: '100%',
-              maxWidth: '720px',
-              maxHeight: '92vh',
-              display: 'flex',
-              flexDirection: 'column',
-              animation: 'sheetUp 0.35s cubic-bezier(0.4,0,0.2,1)',
-              border: '1px solid rgba(255,255,255,0.08)',
-              borderBottom: 'none',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '12px 0 4px' }}>
-              <div style={{ width: '40px', height: '4px', borderRadius: '2px', background: 'rgba(255,255,255,0.2)' }} />
-            </div>
-            <button
-              onClick={() => setSelectedProject(null)}
-              style={{
-                position: 'absolute', top: '16px', right: '16px',
-                width: '32px', height: '32px', borderRadius: '50%',
-                background: 'rgba(255,255,255,0.1)', border: 'none',
-                color: 'white', fontSize: '20px', cursor: 'pointer',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}
-            >\xD7</button>
-            <div ref={modalContentRef} style={{ overflowY: 'auto', flex: 1, padding: '8px 24px 48px' }}>
-              {selectedProject.image_url && (
-                <div style={{ width: '100%', height: '220px', borderRadius: '12px', overflow: 'hidden', marginBottom: '20px', background: selectedProject.color || '#1a3a2a' }}>
-                  <img src={selectedProject.image_url} alt={selectedProject.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                </div>
-              )}
-              <div style={{ marginBottom: '10px' }}>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: COLORS.accent, background: 'rgba(29,185,84,0.12)', padding: '4px 12px', borderRadius: '20px', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-                  {selectedProject.category || 'Project'}
-                </span>
-              </div>
-              <h2 style={{ fontFamily: "'Sora', sans-serif", fontWeight: 800, fontSize: '24px', color: COLORS.white, letterSpacing: '-0.02em', marginBottom: '12px', lineHeight: 1.2 }}>
-                {selectedProject.title}
-              </h2>
-              <p style={{ fontSize: '14px', color: COLORS.muted, lineHeight: 1.7, marginBottom: '24px', whiteSpace: 'pre-line' }}>
-                {selectedProject.description || selectedProject.subtitle || 'No description available.'}
-              </p>
-              {selectedProject.tags && (() => {
-                let tags = [];
-                try { tags = Array.isArray(selectedProject.tags) ? selectedProject.tags : JSON.parse(selectedProject.tags); } catch (e) { tags = String(selectedProject.tags).split(',').map(t => t.trim()).filter(Boolean); }
-                return tags.length > 0 ? (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '24px' }}>
-                    {tags.map((tag, i) => (
-                      <span key={i} style={{ fontSize: '12px', color: '#aaa', background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.1)', padding: '4px 10px', borderRadius: '20px' }}>{tag}</span>
-                    ))}
-                  </div>
-                ) : null;
-              })()}
-              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                {(selectedProject.live_url || selectedProject.project_url) && (
-                    <a href={selectedProject.live_url || selectedProject.project_url} target="_blank" rel="noopener noreferrer"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', height: '44px', padding: '0 24px', background: COLORS.accent, borderRadius: '24px', color: '#000', fontFamily: "'Sora', sans-serif", fontWeight: 700, fontSize: '14px', textDecoration: 'none' }}>
-                      <ExternalLink size={14} />
-                      <span>Live Preview</span>
-                    </a>
-                )}
-                {(selectedProject.github_url || selectedProject.code) && (
-                  <a href={selectedProject.github_url || selectedProject.code} target="_blank" rel="noopener noreferrer"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', height: '44px', padding: '0 24px', background: 'transparent', border: '1px solid rgba(255,255,255,0.25)', borderRadius: '24px', color: COLORS.white, fontFamily: "'Sora', sans-serif", fontWeight: 600, fontSize: '14px', textDecoration: 'none' }}>
-                    GitHub
-                  </a>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>,
-        document.body
+      {isMobile && (
+        <nav className="sp-bottom-nav" aria-label="Bottom">
+          {navItems
+            .filter((item) => item.id !== 'skills')
+            .map(({ id, labelKey, icon: Icon }) => (
+              <button key={id} type="button" className={activeNav === id ? 'is-active' : ''} onClick={() => handleNavClick(id)} aria-current={activeNav === id ? 'true' : undefined}>
+                <Icon size={20} aria-hidden="true" />
+                <span>{t(labelKey)}</span>
+              </button>
+            ))}
+        </nav>
       )}
-    </>
+
+      <ProjectSheet project={selectedProject} onClose={closeProject} />
+    </div>
   );
 }
+

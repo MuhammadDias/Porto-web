@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { FiMenu, FiMonitor, FiMoon, FiSun, FiX } from 'react-icons/fi';
-import { supabase } from '../supabase/client';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { FiGrid, FiLogOut, FiMenu, FiMonitor, FiMoon, FiSun, FiX } from 'react-icons/fi';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../i18n';
 import { useTheme } from '../theme';
 
@@ -12,49 +12,38 @@ const navItems = [
   { key: 'nav.contact', path: '/contact' },
 ];
 
+const modes = [
+  { id: 'system', icon: FiMonitor, labelKey: 'nav.system' },
+  { id: 'light', icon: FiSun, labelKey: 'nav.light' },
+  { id: 'dark', icon: FiMoon, labelKey: 'nav.dark' },
+];
+
+const pillClass = ({ isActive }) =>
+  `nav-pill rounded-full px-4 py-1.5 text-sm uppercase tracking-wide transition-colors ${
+    isActive ? 'nav-pill-active' : 'text-zinc-300 hover:bg-white/5 hover:text-white'
+  }`;
+
 const Navbar = () => {
   const [isOpen, setIsOpen] = useState(false);
-  const [user, setUser] = useState(null);
-  const mobileMenuRef = useRef(null);
+  const menuRef = useRef(null);
   const location = useLocation();
   const navigate = useNavigate();
+  const { user, signOut } = useAuth();
   const { lang, setLang, t } = useLanguage();
   const { mode, setModeManual } = useTheme();
 
   useEffect(() => {
-    const getUser = async () => {
-      const {
-        data: { user: currentUser },
-      } = await supabase.auth.getUser();
-      setUser(currentUser);
-    };
-    getUser();
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user || null);
-    });
-
-    return () => subscription.unsubscribe();
-  }, []);
-
-  useEffect(() => {
     if (!isOpen) return undefined;
-
-    const handleOutsideClick = (event) => {
-      if (!mobileMenuRef.current) return;
-      if (!mobileMenuRef.current.contains(event.target)) {
-        setIsOpen(false);
-      }
+    const handleOutside = (event) => {
+      if (menuRef.current && !menuRef.current.contains(event.target)) setIsOpen(false);
     };
-
     const handleEscape = (event) => {
       if (event.key === 'Escape') setIsOpen(false);
     };
-
-    document.addEventListener('pointerdown', handleOutsideClick);
+    document.addEventListener('pointerdown', handleOutside);
     document.addEventListener('keydown', handleEscape);
     return () => {
-      document.removeEventListener('pointerdown', handleOutsideClick);
+      document.removeEventListener('pointerdown', handleOutside);
       document.removeEventListener('keydown', handleEscape);
     };
   }, [isOpen]);
@@ -64,124 +53,139 @@ const Navbar = () => {
   }, [location.pathname]);
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
-    setUser(null);
+    await signOut();
     setIsOpen(false);
     navigate('/');
   };
 
-  const closeMenu = () => {
-    setIsOpen(false);
-  };
-
-  const isMenuVisible = isOpen;
+  const segment = (active) =>
+    `rounded-full border px-2.5 py-1 text-xs uppercase tracking-[0.1em] transition-colors ${
+      active ? 'border-white/60 text-white' : 'border-white/20 text-zinc-400 hover:border-white/40 hover:text-white'
+    }`;
 
   return (
     <header className="sticky top-0 z-50 border-b border-white/10 bg-black/85 backdrop-blur">
-      <div className="container mx-auto flex h-16 items-center justify-between px-4 md:px-8">
-        {/* Logo */}
-        <Link to="/" className="text-2xl font-medium lowercase tracking-tight text-white md:text-[2.2rem]" style={{ fontFamily: "'Poppins', sans-serif" }}>
+      <div className="container mx-auto flex h-16 items-center justify-between gap-4 px-4 md:px-8">
+        <Link to="/" className="text-2xl font-medium lowercase tracking-tight text-white transition-opacity hover:opacity-80 md:text-[2.2rem]">
           dayess
         </Link>
 
-        {/* Desktop Navigation */}
-        <nav className="hidden items-center gap-2 md:flex">
+        <nav className="hidden items-center gap-1 lg:flex" aria-label="Main">
           {navItems.map((item) => (
-            <Link
-              key={item.path}
-              to={item.path}
-              className={`nav-pill rounded-full px-4 py-1.5 text-sm uppercase tracking-wide transition-colors ${
-                location.pathname === item.path ? 'nav-pill-active' : 'text-zinc-300 hover:bg-white/5 hover:text-white'
-              }`}
-            >
+            <NavLink key={item.path} to={item.path} end={item.path === '/'} className={pillClass}>
               {t(item.key)}
-            </Link>
+            </NavLink>
           ))}
           {user && (
-            <Link
-              to="/saved-projects"
-              className={`nav-pill rounded-full px-4 py-1.5 text-sm uppercase tracking-wide transition-colors ${
-                location.pathname === '/saved-projects' ? 'nav-pill-active' : 'text-zinc-300 hover:bg-white/5 hover:text-white'
-              }`}
-            >
-              Saved
-            </Link>
+            <NavLink to="/saved-projects" className={pillClass}>
+              {t('nav.saved')}
+            </NavLink>
           )}
         </nav>
 
-        <div className="flex items-center gap-4">
-          {/* Language Switcher */}
-          <div className="hidden items-center gap-2 md:flex">
-            <button onClick={() => setLang('id')} className={`rounded-full border px-2 py-0.5 text-xs uppercase tracking-[0.1em] transition-colors ${lang === 'id' ? 'border-white/60 text-white' : 'border-white/20 text-zinc-400 hover:border-white/40 hover:text-white'}`}>
-              ID
-            </button>
-            <button onClick={() => setLang('en')} className={`rounded-full border px-2 py-0.5 text-xs uppercase tracking-[0.1em] transition-colors ${lang === 'en' ? 'border-white/60 text-white' : 'border-white/20 text-zinc-400 hover:border-white/40 hover:text-white'}`}>
-              EN
-            </button>
-            <div className="flex items-center gap-1 rounded-full border border-white/20 px-1 py-1">
-              <button onClick={() => setModeManual('system')} className={`rounded-full p-1.5 transition-colors ${mode === 'system' ? 'bg-white/15 text-white' : 'text-zinc-400 hover:text-white'}`} aria-label="Use system theme">
-                <FiMonitor className="h-3.5 w-3.5" />
+        <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-2 lg:flex">
+            <div className="flex items-center gap-1" role="group" aria-label={t('nav.language')}>
+              <button type="button" onClick={() => setLang('id')} aria-pressed={lang === 'id'} className={segment(lang === 'id')}>
+                ID
               </button>
-              <button onClick={() => setModeManual('light')} className={`rounded-full p-1.5 transition-colors ${mode === 'light' ? 'bg-white/15 text-white' : 'text-zinc-400 hover:text-white'}`} aria-label="Use light theme">
-                <FiSun className="h-3.5 w-3.5" />
-              </button>
-              <button onClick={() => setModeManual('dark')} className={`rounded-full p-1.5 transition-colors ${mode === 'dark' ? 'bg-white/15 text-white' : 'text-zinc-400 hover:text-white'}`} aria-label="Use dark theme">
-                <FiMoon className="h-3.5 w-3.5" />
+              <button type="button" onClick={() => setLang('en')} aria-pressed={lang === 'en'} className={segment(lang === 'en')}>
+                EN
               </button>
             </div>
+            <div className="flex items-center gap-1 rounded-full border border-white/20 p-1" role="group" aria-label={t('nav.colorMode')}>
+              {modes.map(({ id, icon: Icon, labelKey }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setModeManual(id)}
+                  aria-pressed={mode === id}
+                  aria-label={t(labelKey)}
+                  title={t(labelKey)}
+                  className={`rounded-full p-1.5 transition-colors ${mode === id ? 'bg-white/15 text-white' : 'text-zinc-400 hover:text-white'}`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                </button>
+              ))}
+            </div>
+            {user && (
+              <>
+                <Link to="/admin" className={segment(false)} title={t('nav.dashboard')}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <FiGrid className="h-3.5 w-3.5" /> {t('nav.dashboard')}
+                  </span>
+                </Link>
+                <button type="button" onClick={handleLogout} className="icon-button h-8 w-8 text-zinc-400 hover:text-red-400" aria-label={t('nav.logout')} title={t('nav.logout')}>
+                  <FiLogOut className="h-3.5 w-3.5" />
+                </button>
+              </>
+            )}
           </div>
 
-          {/* Mobile Menu Button */}
-          <div ref={mobileMenuRef} className="relative justify-self-end md:hidden">
-            <button onClick={() => setIsOpen((prev) => !prev)} className="rounded-full border border-white/20 p-2.5 text-zinc-200 transition-colors hover:border-white/45 hover:text-white" aria-label="Toggle menu">
-              {isMenuVisible ? <FiX className="h-5 w-5" /> : <FiMenu className="h-5 w-5" />}
+          <div ref={menuRef} className="relative lg:hidden">
+            <button
+              type="button"
+              onClick={() => setIsOpen((prev) => !prev)}
+              className="icon-button h-11 w-11 text-zinc-200"
+              aria-label={isOpen ? t('nav.closeMenu') : t('nav.openMenu')}
+              aria-expanded={isOpen}
+              aria-controls="mobile-menu"
+            >
+              {isOpen ? <FiX className="h-5 w-5" /> : <FiMenu className="h-5 w-5" />}
             </button>
 
-            {isMenuVisible && (
-              <div className="mobile-dropdown absolute right-0 top-[calc(100%+10px)] w-56 rounded-xl border border-white/20 bg-black/95 p-3 shadow-[0_12px_24px_rgba(0,0,0,0.45)]">
-                {/* Language Switcher (Mobile) */}
-                <div className="mb-3 flex items-center gap-2 border-b border-white/10 pb-3">
-                  <button onClick={() => setLang('id')} className={`flex-1 rounded-lg border px-2.5 py-1 text-xs uppercase tracking-[0.14em] transition-colors ${lang === 'id' ? 'border-white/70 text-white' : 'border-white/20 text-zinc-400 hover:border-white/40 hover:text-white'}`}>
-                    ID
-                  </button>
-                  <button onClick={() => setLang('en')} className={`flex-1 rounded-lg border px-2.5 py-1 text-xs uppercase tracking-[0.14em] transition-colors ${lang === 'en' ? 'border-white/70 text-white' : 'border-white/20 text-zinc-400 hover:border-white/40 hover:text-white'}`}>
-                    EN
-                  </button>
-                </div>
-                <div className="mb-3 grid grid-cols-3 gap-2 border-b border-white/10 pb-3">
-                  <button onClick={() => setModeManual('system')} className={`rounded-lg border px-2.5 py-1 text-xs uppercase tracking-[0.14em] transition-colors ${mode === 'system' ? 'border-white/70 text-white' : 'border-white/20 text-zinc-400 hover:border-white/40 hover:text-white'}`}>
-                    Sys
-                  </button>
-                  <button onClick={() => setModeManual('light')} className={`rounded-lg border px-2.5 py-1 text-xs uppercase tracking-[0.14em] transition-colors ${mode === 'light' ? 'border-white/70 text-white' : 'border-white/20 text-zinc-400 hover:border-white/40 hover:text-white'}`}>
-                    Light
-                  </button>
-                  <button onClick={() => setModeManual('dark')} className={`rounded-lg border px-2.5 py-1 text-xs uppercase tracking-[0.14em] transition-colors ${mode === 'dark' ? 'border-white/70 text-white' : 'border-white/20 text-zinc-400 hover:border-white/40 hover:text-white'}`}>
-                    Dark
-                  </button>
-                </div>
-
-                <div className="space-y-2">
+            {isOpen && (
+              <div
+                id="mobile-menu"
+                className="mobile-dropdown absolute right-0 top-[calc(100%+10px)] w-[min(18rem,calc(100vw-2rem))] rounded-2xl border border-white/20 bg-black/95 p-3 shadow-[0_16px_36px_rgba(0,0,0,0.45)]"
+              >
+                <nav className="space-y-1.5" aria-label="Mobile">
                   {navItems.map((item) => (
-                    <Link
+                    <NavLink
                       key={item.path}
                       to={item.path}
-                      onClick={closeMenu}
-                      className={`block rounded-lg border px-3 py-2 text-sm uppercase tracking-[0.12em] transition-colors ${location.pathname === item.path ? 'nav-pill-active border-white/45 text-white' : 'border-white/10 text-zinc-300 hover:border-white/30 hover:text-white'}`}
+                      end={item.path === '/'}
+                      className={({ isActive }) =>
+                        `flex min-h-[44px] items-center rounded-xl border px-3 text-sm uppercase tracking-[0.12em] transition-colors ${
+                          isActive ? 'nav-pill-active border-white/45 text-white' : 'border-white/10 text-zinc-300 hover:border-white/30 hover:text-white'
+                        }`
+                      }
                     >
                       {t(item.key)}
-                    </Link>
+                    </NavLink>
+                  ))}
+                </nav>
+
+                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3" role="group" aria-label={t('nav.language')}>
+                  {['id', 'en'].map((code) => (
+                    <button key={code} type="button" onClick={() => setLang(code)} aria-pressed={lang === code} className={`min-h-[40px] rounded-xl ${segment(lang === code)}`}>
+                      {code.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2" role="group" aria-label={t('nav.colorMode')}>
+                  {modes.map(({ id, icon: Icon, labelKey }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setModeManual(id)}
+                      aria-pressed={mode === id}
+                      className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl ${segment(mode === id)}`}
+                    >
+                      <Icon className="h-3.5 w-3.5" /> <span className="text-[10px]">{t(labelKey)}</span>
+                    </button>
                   ))}
                 </div>
 
                 {user && (
-                  <div className="mt-3 space-y-2 border-t border-white/15 pt-3">
-                    <Link to="/saved-projects" onClick={closeMenu} className="block rounded-lg border border-white/10 px-3 py-2 text-sm uppercase tracking-[0.12em] text-zinc-300 transition-colors hover:border-white/30 hover:text-white">
-                      Saved Projects
+                  <div className="mt-3 space-y-1.5 border-t border-white/15 pt-3">
+                    <Link to="/saved-projects" className="flex min-h-[44px] items-center rounded-xl border border-white/10 px-3 text-sm uppercase tracking-[0.12em] text-zinc-300 transition-colors hover:border-white/30 hover:text-white">
+                      {t('nav.saved')}
                     </Link>
-                    <Link to="/admin" onClick={closeMenu} className="block rounded-lg border border-white/10 px-3 py-2 text-sm uppercase tracking-[0.12em] text-zinc-300 transition-colors hover:border-white/30 hover:text-white">
+                    <Link to="/admin" className="flex min-h-[44px] items-center rounded-xl border border-white/10 px-3 text-sm uppercase tracking-[0.12em] text-zinc-300 transition-colors hover:border-white/30 hover:text-white">
                       {t('nav.dashboard')}
                     </Link>
-                    <button onClick={handleLogout} className="block w-full rounded-lg border border-white/10 px-3 py-2 text-left text-sm uppercase tracking-[0.12em] text-zinc-300 transition-colors hover:border-white/30 hover:text-red-300">
+                    <button type="button" onClick={handleLogout} className="flex min-h-[44px] w-full items-center rounded-xl border border-white/10 px-3 text-left text-sm uppercase tracking-[0.12em] text-zinc-300 transition-colors hover:border-white/30 hover:text-red-300">
                       {t('nav.logout')}
                     </button>
                   </div>

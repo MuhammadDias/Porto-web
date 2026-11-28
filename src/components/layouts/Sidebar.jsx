@@ -1,174 +1,86 @@
 import React from 'react';
-import { COLORS } from '../shared/SpotifyConstants';
-import { HomeIcon, GridIcon, BookmarkIcon, MailIcon, UserIcon, StarIcon } from '../shared/SpotifyIcons';
-import { Zap, Rocket } from 'lucide-react';
-import { ICON_SIZE } from '../shared/IconConfig';
+import { FiBookmark, FiGrid, FiHome, FiImage, FiMail, FiStar, FiUser, FiX, FiZap } from 'react-icons/fi';
+import { useLanguage } from '../../i18n';
+import { splitBio } from '../../utils/projectUtils';
 
-const NAV_ITEMS = [
-  { id: 'home', label: 'Home', icon: HomeIcon },
-  { id: 'projects', label: 'Projects', icon: GridIcon },
-  { id: 'about', label: 'About', icon: UserIcon },
-  { id: 'skills', label: 'Skills', icon: StarIcon },
-  { id: 'contact', label: 'Contact', icon: MailIcon },
-  { id: 'saved', label: 'Saved', icon: BookmarkIcon },
+export const NAV_ITEMS = [
+  { id: 'home', labelKey: 'nav.home', icon: FiHome, path: '/' },
+  { id: 'projects', labelKey: 'nav.projects', icon: FiGrid, path: '/projects' },
+  { id: 'about', labelKey: 'nav.about', icon: FiUser, path: '/about' },
+  { id: 'skills', labelKey: 'nav.skills', icon: FiStar, path: '/about' },
+  { id: 'contact', labelKey: 'nav.contact', icon: FiMail, path: '/contact' },
+  { id: 'saved', labelKey: 'nav.saved', icon: FiBookmark, path: '/saved-projects', requiresUser: true },
 ];
 
-export { NAV_ITEMS };
-
-export default function Sidebar({ activeNav, onNavClick, collapsed, profile, recentProjects, isMobile, onClose }) {
+export default function Sidebar({ items, activeNav, onNavClick, collapsed, open, profile, recentProjects, isMobile, onClose, onOpenProject }) {
+  const { t } = useLanguage();
   const initials = profile?.name
-    ? profile.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
+    ? profile.name
+        .split(' ')
+        .map((part) => part[0])
+        .join('')
+        .toUpperCase()
+        .slice(0, 2)
     : 'ME';
+  const showLabels = !collapsed || isMobile;
 
   return (
-    <div
-      style={{
-        width: collapsed ? '72px' : '240px',
-        flexShrink: 0,
-        background: '#000',
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        transition: 'width 0.3s cubic-bezier(0.4,0,0.2,1)',
-        overflow: 'hidden',
-      }}
-    >
-      {/* Logo */}
-      <div style={{ padding: collapsed ? '24px 16px' : '24px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{
-            width: '36px', height: '36px', borderRadius: '50%', background: COLORS.accent,
-            display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, 
-            color: COLORS.bg
-          }}>
-            <Zap size={ICON_SIZE} fill="currentColor" />
-          </div>
-          {!collapsed && (
-            <span style={{
-              fontFamily: "'Sora', sans-serif", fontWeight: 800, fontSize: '18px',
-              color: COLORS.white, letterSpacing: '-0.02em', whiteSpace: 'nowrap',
-            }}>
-              devfolio
-            </span>
-          )}
+    <aside className={`sp-sidebar${collapsed && !isMobile ? ' is-collapsed' : ''}${open ? ' is-open' : ''}`} aria-label="Sidebar" aria-hidden={isMobile && !open ? true : undefined}>
+      <div className="sp-sidebar-head">
+        <div className="sp-logo">
+          <span className="sp-logo-mark">
+            <FiZap size={18} />
+          </span>
+          {showLabels && <span>dayess</span>}
         </div>
         {isMobile && (
-          <button 
-            onClick={onClose}
-            style={{
-              background: 'transparent', border: 'none', color: COLORS.muted,
-              cursor: 'pointer', fontSize: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              padding: '4px'
-            }}
-          >
-            &times;
+          <button type="button" className="sp-icon-btn" onClick={onClose} aria-label={t('nav.closeMenu')} tabIndex={open ? 0 : -1}>
+            <FiX size={18} />
           </button>
         )}
       </div>
 
-      {/* Nav */}
-      <nav style={{ padding: '8px 0', flex: 1 }}>
-        {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-          const active = activeNav === id;
-          return (
-            <button
-              key={id}
-              onClick={() => onNavClick(id)}
-              style={{
-                width: '100%', display: 'flex', alignItems: 'center', gap: '16px',
-                padding: '12px 24px', background: 'none', border: 'none', cursor: 'pointer',
-                color: active ? COLORS.white : COLORS.muted,
-                fontFamily: "'Sora', sans-serif", fontWeight: active ? 700 : 500,
-                fontSize: '14px', letterSpacing: '-0.01em',
-                borderLeft: active ? `3px solid ${COLORS.accent}` : '3px solid transparent',
-                transition: 'all 0.15s ease', whiteSpace: 'nowrap', textAlign: 'left',
-              }}
-            >
-              <span style={{ flexShrink: 0, opacity: active ? 1 : 0.7 }}>
-                <Icon />
-              </span>
-              {!collapsed && label}
-            </button>
-          );
-        })}
+      <nav className="sp-nav" aria-label="Main">
+        {items.map(({ id, labelKey, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            className={`sp-nav-item${activeNav === id ? ' is-active' : ''}`}
+            onClick={() => onNavClick(id)}
+            aria-current={activeNav === id ? 'true' : undefined}
+            title={!showLabels ? t(labelKey) : undefined}
+            tabIndex={isMobile && !open ? -1 : 0}
+          >
+            <Icon size={20} aria-hidden="true" />
+            {showLabels && t(labelKey)}
+          </button>
+        ))}
       </nav>
 
-      {/* Recent Projects */}
-      {!collapsed && recentProjects && recentProjects.length > 0 && (
-        <div style={{ padding: '0 16px 16px' }}>
-          <div style={{
-            fontSize: '11px', fontWeight: 700, color: COLORS.muted,
-            textTransform: 'uppercase', letterSpacing: '0.08em', padding: '8px 8px 12px',
-          }}>
-            Recently viewed
-          </div>
+      {showLabels && recentProjects?.length > 0 && (
+        <div className="sp-recent">
+          <p className="sp-recent-title">{t('home.recentProjects')}</p>
           {recentProjects.slice(0, 3).map((item) => (
-            <div
-              key={item.id}
-              style={{
-                display: 'flex', alignItems: 'center', gap: '12px', padding: '8px',
-                borderRadius: '6px', cursor: 'pointer', transition: 'background 0.15s',
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.background = COLORS.bgCard)}
-              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-            >
-              <div style={{
-                width: '36px', height: '36px', borderRadius: '4px',
-                background: item.color || '#1a3a2a',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: '16px', flexShrink: 0,
-                overflow: 'hidden',
-              }}>
-                {item.image_url
-                  ? <img src={item.image_url} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  : <Rocket size={16} color={COLORS.muted} />
-                }
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: '13px', fontWeight: 600, color: COLORS.white, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {item.title}
-                </div>
-                <div style={{ fontSize: '11px', color: COLORS.muted }}>Project</div>
-              </div>
-            </div>
+            <button key={item.id} type="button" className="sp-recent-item" onClick={() => onOpenProject(item)} tabIndex={isMobile && !open ? -1 : 0}>
+              <span className="sp-thumb">{item.image_url ? <img src={item.image_url} alt="" loading="lazy" /> : <FiImage size={16} />}</span>
+              <span style={{ minWidth: 0 }}>
+                <strong>{item.title}</strong>
+                <small>{t('nav.projects')}</small>
+              </span>
+            </button>
           ))}
         </div>
       )}
 
-      {/* Profile at bottom */}
-      <div style={{
-        padding: collapsed ? '16px 12px' : '16px 24px',
-        borderTop: `1px solid ${COLORS.border}`,
-        display: 'flex', alignItems: 'center', gap: '12px',
-      }}>
-        {profile?.avatar_url ? (
-          <img
-            src={profile.avatar_url}
-            alt={profile.name}
-            style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
-          />
-        ) : (
-          <div style={{
-            width: '36px', height: '36px', borderRadius: '50%',
-            background: `linear-gradient(135deg, ${COLORS.accent}, #17a844)`,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontFamily: "'Sora', sans-serif", fontWeight: 800, fontSize: '14px',
-            color: COLORS.bg, flexShrink: 0, letterSpacing: '-0.02em',
-          }}>
-            {initials}
-          </div>
-        )}
-        {!collapsed && (
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: '13px', fontWeight: 700, color: COLORS.white, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {profile?.name || 'Owner'}
-            </div>
-            <div style={{ fontSize: '11px', color: COLORS.muted }}>
-              {profile?.role || 'Developer'}
-            </div>
-          </div>
+      <div className="sp-profile">
+        <span className="sp-avatar">{profile?.avatar_url ? <img src={profile.avatar_url} alt="" /> : initials}</span>
+        {showLabels && (
+          <span style={{ minWidth: 0 }}>
+            <strong>{profile?.name || 'Owner'}</strong>
+            <small>{splitBio(profile?.bio).role || t('home.role')}</small>
+          </span>
         )}
       </div>
-    </div>
+    </aside>
   );
 }

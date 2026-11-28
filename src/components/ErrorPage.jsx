@@ -1,116 +1,127 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useLanguage } from '../i18n';
 
-const NotFoundPage = () => {
+const messageKeys = {
+  404: { title: 'status.notFoundTitle', message: 'status.notFoundMessage' },
+  405: { title: 'status.methodTitle', message: 'status.methodMessage' },
+  500: { title: 'status.serverTitle', message: 'status.serverMessage' },
+};
+
+export default function ErrorPage({ code = '404' }) {
+  const { t } = useLanguage();
   const pupilRef = useRef(null);
-  const containerRef = useRef(null);
-
-  const mouse = useRef({ x: 0, y: 0 });
+  const eyeRef = useRef(null);
+  const pointer = useRef(null);
   const position = useRef({ x: 0, y: 0 });
-
   const [blink, setBlink] = useState(false);
+  const digits = String(code).padStart(3, '0').split('');
+  const keys = messageKeys[code] || messageKeys[404];
 
-  // Smooth Eye Tracking (Physics-based LERP)
+  // Eye follows the pointer (or wanders on touch screens). Cleaned up on unmount.
   useEffect(() => {
-    const handleMouseMove = (e) => {
-      mouse.current = { x: e.clientX, y: e.clientY };
+    let frame;
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    const handleMove = (event) => {
+      pointer.current = { x: event.clientX, y: event.clientY };
     };
+    window.addEventListener('pointermove', handleMove, { passive: true });
 
-    window.addEventListener('mousemove', handleMouseMove);
+    const animate = (time) => {
+      if (eyeRef.current && pupilRef.current) {
+        const rect = eyeRef.current.getBoundingClientRect();
+        let targetX = 0;
+        let targetY = 0;
+        const maxDistance = rect.width * 0.14;
 
-    const animate = () => {
-      if (!containerRef.current || !pupilRef.current) return;
+        if (pointer.current) {
+          const angle = Math.atan2(pointer.current.y - (rect.top + rect.height / 2), pointer.current.x - (rect.left + rect.width / 2));
+          targetX = Math.cos(angle) * maxDistance;
+          targetY = Math.sin(angle) * maxDistance;
+        } else if (!reduceMotion) {
+          targetX = Math.cos(time / 1400) * maxDistance * 0.8;
+          targetY = Math.sin(time / 1900) * maxDistance * 0.5;
+        }
 
-      const rect = containerRef.current.getBoundingClientRect();
-      const centerX = rect.left + rect.width / 2;
-      const centerY = rect.top + rect.height / 2;
-
-      const dx = mouse.current.x - centerX;
-      const dy = mouse.current.y - centerY;
-
-      const angle = Math.atan2(dy, dx);
-      const maxDistance = 14;
-
-      const targetX = Math.cos(angle) * maxDistance;
-      const targetY = Math.sin(angle) * maxDistance;
-
-      position.current.x += (targetX - position.current.x) * 0.08;
-      position.current.y += (targetY - position.current.y) * 0.08;
-
-      pupilRef.current.style.transform = `translate(${position.current.x}px, ${position.current.y}px)`;
-
-      requestAnimationFrame(animate);
+        position.current.x += (targetX - position.current.x) * 0.08;
+        position.current.y += (targetY - position.current.y) * 0.08;
+        pupilRef.current.style.transform = `translate(${position.current.x}px, ${position.current.y}px)`;
+      }
+      frame = requestAnimationFrame(animate);
     };
+    frame = requestAnimationFrame(animate);
 
-    animate();
-
-    return () => window.removeEventListener('mousemove', handleMouseMove);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('pointermove', handleMove);
+    };
   }, []);
 
-  // Natural Blink
   useEffect(() => {
+    const timers = new Set();
+    const schedule = (fn, ms) => {
+      const id = window.setTimeout(() => {
+        timers.delete(id);
+        fn();
+      }, ms);
+      timers.add(id);
+    };
     const blinkLoop = () => {
       setBlink(true);
-      setTimeout(() => setBlink(false), 160);
-      setTimeout(blinkLoop, 3500 + Math.random() * 2000);
+      schedule(() => setBlink(false), 160);
+      schedule(blinkLoop, 3500 + Math.random() * 2000);
     };
-
-    blinkLoop();
+    schedule(blinkLoop, 1200);
+    return () => timers.forEach((id) => window.clearTimeout(id));
   }, []);
 
   return (
-    <div
-      className="error-page min-h-screen bg-black text-white flex flex-col items-center justify-center overflow-hidden"
-      style={{
-        fontFamily: "'Poppins', sans-serif",
-        letterSpacing: '-0.04em',
-      }}
-    >
-      {/* Font */}
-      <style>{`@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;900&display=swap');`}</style>
+    <div className="error-page flex min-h-[calc(100vh-4rem)] flex-col items-center justify-center overflow-hidden px-4 py-16 text-white" style={{ letterSpacing: '-0.04em' }}>
+      <div className="flex select-none items-center justify-center leading-[0.8]" aria-hidden="true">
+        <span className="text-[96px] font-black italic tracking-tighter sm:text-[140px] md:text-[240px]">{digits[0]}</span>
 
-      {/* 404 Section */}
-      <div className="flex items-center justify-center leading-[0.8] select-none">
-        {/* 4 Left */}
-        <h1 className="text-[140px] md:text-[260px] font-black italic tracking-tighter">4</h1>
-
-        {/* 0 with Eye */}
-        <div className="relative mx-6">
+        <div className="relative mx-3 sm:mx-6">
           <div
-            ref={containerRef}
-            className="relative w-[110px] h-[150px] md:w-[180px] md:h-[240px]
-                       rounded-full border-[18px] md:border-[28px] border-white
-                       flex items-center justify-center"
+            ref={eyeRef}
+            className="error-eye-ring relative flex h-[110px] w-[80px] items-center justify-center rounded-full border-[14px] sm:h-[150px] sm:w-[110px] sm:border-[18px] md:h-[230px] md:w-[170px] md:border-[26px]"
           >
             <div
-              className={`relative w-[70px] h-[40px] md:w-[110px] md:h-[65px]
-                          bg-white rounded-full flex items-center justify-center
-                          overflow-hidden transition-all duration-150
-                          ${blink ? 'scale-y-0' : 'scale-y-100'}`}
-              style={{
-                boxShadow: 'inset 0 6px 12px rgba(0,0,0,0.25), inset 0 -6px 12px rgba(0,0,0,0.2)',
-              }}
+              className={`error-eye-white relative flex h-[30px] w-[52px] items-center justify-center overflow-hidden rounded-full transition-transform duration-150 sm:h-[40px] sm:w-[70px] md:h-[62px] md:w-[106px] ${
+                blink ? 'scale-y-0' : 'scale-y-100'
+              }`}
+              style={{ boxShadow: 'inset 0 6px 12px rgba(0,0,0,0.25), inset 0 -6px 12px rgba(0,0,0,0.2)' }}
             >
-              <div ref={pupilRef} className="w-6 h-6 md:w-10 md:h-10 bg-black rounded-full relative">
-                <div className="absolute top-1 left-1 w-2 h-2 md:w-3 md:h-3 bg-white rounded-full opacity-80"></div>
+              <div ref={pupilRef} className="relative h-4 w-4 rounded-full bg-black sm:h-6 sm:w-6 md:h-10 md:w-10">
+                <div className="absolute left-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-white opacity-80 sm:h-2 sm:w-2 md:left-1 md:top-1 md:h-3 md:w-3" />
               </div>
             </div>
           </div>
         </div>
 
-        {/* 4 Right */}
-        <h1 className="text-[140px] md:text-[260px] font-black italic tracking-tighter">4</h1>
+        <span className="text-[96px] font-black italic tracking-tighter sm:text-[140px] md:text-[240px]">{digits[2]}</span>
       </div>
 
-      {/* Minimal Text */}
-      <div className="mt-6 text-center uppercase">
-        <h2 className="text-lg md:text-2xl font-light tracking-wide">Sorry, there's</h2>
-        <h2 className="text-lg md:text-2xl font-medium tracking-wide">Nothing here</h2>
+      <div className="mt-8 max-w-md text-center">
+        <h1 className="text-xl font-medium uppercase tracking-wide md:text-2xl">
+          <span className="sr-only">{code} — </span>
+          {t(keys.title)}
+        </h1>
+        <p className="mt-2 text-sm text-slate-400" style={{ letterSpacing: 0 }}>
+          {t(keys.message)}
+        </p>
       </div>
 
-      {/* Minimal Button */}
-      <button className="mt-10 rounded-xl border border-white px-6 py-2 text-sm font-light uppercase tracking-widest transition-all duration-300 hover:bg-white hover:text-black">Go Home</button>
+      <div className="mt-10 flex flex-col gap-3 sm:flex-row" style={{ letterSpacing: 0 }}>
+        <Link to="/" className="btn-primary">
+          {t('common.backHome')}
+        </Link>
+        {code !== '404' && (
+          <button type="button" onClick={() => window.location.reload()} className="btn-outline">
+            {t('status.retry')}
+          </button>
+        )}
+      </div>
     </div>
   );
-};
-
-export default NotFoundPage;
+}

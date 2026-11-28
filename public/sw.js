@@ -1,4 +1,5 @@
-const CACHE_NAME = 'porto-web-v2';
+// Bump the version whenever caching rules change so old caches are dropped.
+const CACHE_NAME = 'porto-web-v3';
 const CORE_ASSETS = ['/', '/index.html', '/offline.html'];
 
 self.addEventListener('install', (event) => {
@@ -13,45 +14,46 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
+const putInCache = (request, response) => {
+  if (!response || response.status !== 200 || response.type !== 'basic') return;
+  const clone = response.clone();
+  caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+};
 
-  const requestUrl = new URL(event.request.url);
-  const isSameOrigin = requestUrl.origin === self.location.origin;
-  const acceptsHtml = event.request.headers.get('accept')?.includes('text/html');
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  // Let the browser handle Supabase, fonts, EmailJS, embeds and the API directly.
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+
+  const acceptsHtml = request.mode === 'navigate' || (request.headers.get('accept') || '').includes('text/html');
 
   if (acceptsHtml) {
+    // Network first for pages so new deployments show up immediately.
     event.respondWith(
-      fetch(event.request)
+      fetch(request)
         .then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          putInCache(request, response);
           return response;
         })
-        .catch(async () => {
-          const cached = await caches.match(event.request);
-          if (cached) return cached;
-          return caches.match('/offline.html');
-        })
+        .catch(async () => (await caches.match(request)) || caches.match('/offline.html'))
     );
     return;
   }
 
-  if (!isSameOrigin) {
-    event.respondWith(fetch(event.request));
-    return;
-  }
-
+  // Hashed build assets and images: cache first.
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request)
-        .then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          return response;
-        })
-        .catch(() => caches.match('/offline.html'));
-    })
+    caches.match(request).then(
+      (cached) =>
+        cached ||
+        fetch(request)
+          .then((response) => {
+            putInCache(request, response);
+            return response;
+          })
+          .catch(() => (request.destination === 'document' ? caches.match('/offline.html') : Response.error()))
+    )
   );
 });

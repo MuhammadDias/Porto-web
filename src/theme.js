@@ -8,20 +8,27 @@ const getSystemTheme = () => {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 };
 
+const readStoredMode = () => {
+  try {
+    const storedMode = localStorage.getItem(THEME_STORAGE_KEY);
+    return storedMode === 'light' || storedMode === 'dark' || storedMode === 'system' ? storedMode : 'system';
+  } catch (error) {
+    return 'system';
+  }
+};
+
 export const ThemeProvider = ({ children }) => {
-  const [mode, setMode] = useState('system');
+  // Read synchronously so the first paint already uses the saved mode (no flash).
+  const [mode, setMode] = useState(readStoredMode);
   const [systemTheme, setSystemTheme] = useState(getSystemTheme);
   const [swipe, setSwipe] = useState({ active: false, targetTheme: 'dark', token: 0 });
 
   useEffect(() => {
-    const storedMode = localStorage.getItem(THEME_STORAGE_KEY);
-    if (storedMode === 'light' || storedMode === 'dark' || storedMode === 'system') {
-      setMode(storedMode);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, mode);
+    } catch (error) {
+      // Storage may be unavailable (private mode).
     }
-  }, []);
-
-  useEffect(() => {
-    localStorage.setItem(THEME_STORAGE_KEY, mode);
   }, [mode]);
 
   useEffect(() => {
@@ -42,6 +49,8 @@ export const ThemeProvider = ({ children }) => {
     root.classList.remove('theme-light', 'theme-dark');
     root.classList.add(theme === 'light' ? 'theme-light' : 'theme-dark');
     root.style.colorScheme = theme;
+    // Clear the pre-paint background set by the inline script in index.html.
+    root.style.removeProperty('background-color');
   }, [theme]);
 
   useEffect(() => {
@@ -60,7 +69,8 @@ export const ThemeProvider = ({ children }) => {
         const resolvedNext = nextMode === 'system' ? systemTheme : nextMode;
 
         if (nextMode === mode) return;
-        if (resolvedCurrent === resolvedNext) {
+        const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (resolvedCurrent === resolvedNext || reducedMotion) {
           setMode(nextMode);
           return;
         }

@@ -1,11 +1,35 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#000000" />
-    <meta name="description" content="Portfolio website" />
-    <title>Portfolio</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#020202" />
+    <meta name="description" content="Portfolio Muhammad Dias Al Izzat — UI/UX Designer & Frontend Developer." />
+    <meta property="og:title" content="Dayess — Portfolio" />
+    <meta property="og:description" content="UI/UX Designer & Frontend Developer portfolio." />
+    <meta property="og:type" content="website" />
+    <title>Dayess — Portfolio</title>
+    <script>
+      // Paint the right background before the app loads (no flash between themes).
+      (function () {
+        try {
+          var layout = localStorage.getItem('theme') || 'default';
+          var mode = localStorage.getItem('porto-web-theme-mode') || 'system';
+          var dark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var colors = {
+            default: dark ? '#020202' : '#f4f7fb',
+            spotify_ui: '#121212',
+            material_ui: dark ? '#111c27' : '#f6f9ff'
+          };
+          var bg = colors[layout] || colors['default'];
+          var root = document.documentElement;
+          root.style.backgroundColor = bg;
+          root.style.colorScheme = layout === 'spotify_ui' || dark ? 'dark' : 'light';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', bg);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
