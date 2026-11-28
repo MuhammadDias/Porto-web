@@ -12,7 +12,7 @@ An advanced, feature-rich portfolio website built with modern web technologies. 
 - **Dynamic Switching:** Themes can be dynamically switched from the Admin Dashboard and are persisted instantly.
 
 ### 2. AI-Powered Project Generator
-- **Smart Summarization:** Integrated with **Hugging Face (`facebook/bart-large-cnn`)** to automatically generate professional portfolio descriptions by analyzing your GitHub Repository README.
+- **Smart Summarization:** Integrated with **OpenRouter** to generate professional Indonesian portfolio descriptions from GitHub repository documentation.
 - **Custom DNS Proxy Backend:** Utilizes a custom Node.js/Express backend that forces Google DNS resolution (`8.8.8.8`) to bypass ISP-level API throttling and timeouts.
 
 ### 3. Dynamic Multi-Category System
@@ -89,7 +89,7 @@ An advanced, feature-rich portfolio website built with modern web technologies. 
 ### Prerequisites
 1. **Node.js** (v18 or higher recommended).
 2. A **Supabase** project setup with tables: `projects`, `experiences`, `skills`, `profiles`, `views`, and `likes`.
-3. An **Hugging Face API Token** for the AI backend.
+3. An **OpenRouter API key** for the AI backend.
 
 ### Environment Setup
 Create a `.env` file in the root directory:
@@ -101,7 +101,10 @@ PUBLIC_BUILDER_KEY=your_builder_key
 
 Create a `.env` or set system environment variables for the Node Backend:
 ```env
-HF_API_KEY=your_hugging_face_token
+OPENROUTER_API_KEY=your_openrouter_api_key
+OPENROUTER_MODEL=openai/gpt-4o-mini
+# Optional: your deployed site URL for OpenRouter request attribution
+OPENROUTER_SITE_URL=https://your-site.example
 ```
 
 ### Running the Application

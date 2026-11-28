@@ -1,49 +1,51 @@
 import { supabase } from './client';
 
+export const THEMES = ['default', 'spotify_ui', 'material_ui'];
+export const THEME_STORAGE_KEY = 'theme';
+
+export const isValidTheme = (value) => THEMES.includes(value);
+
 export const getActiveTheme = async () => {
   const { data, error } = await supabase
-    .from("settings")
-    .select("active_theme")
-    .maybeSingle();
-
-  if (error && error.code !== 'PGRST116') throw error;
-  return data?.active_theme || "default";
-};
-
-export const updateTheme = async (theme) => {
-  console.log("SAVE: Attempting to save theme:", theme);
-
-  // Get the existing row
-  const { data: row, error: fetchError } = await supabase
-    .from("settings")
-    .select("id, active_theme")
+    .from('settings')
+    .select('active_theme')
     .limit(1)
     .maybeSingle();
 
-  console.log("SAVE: Existing row:", row, "Fetch error:", fetchError);
+  if (error) throw error;
+  return isValidTheme(data?.active_theme) ? data.active_theme : 'default';
+};
+
+export const updateTheme = async (theme) => {
+  if (!isValidTheme(theme)) throw new Error(`Unknown theme: ${theme}`);
+
+  const { data: row, error: fetchError } = await supabase
+    .from('settings')
+    .select('id')
+    .limit(1)
+    .maybeSingle();
 
   if (fetchError) throw new Error(`Fetch failed: ${fetchError.message}`);
 
   if (row) {
     const { data: updated, error: updateError } = await supabase
-      .from("settings")
-      .update({ active_theme: theme })
-      .eq("id", row.id)
-      .select();
+      .from('settings')
+      .update({ active_theme: theme, updated_at: new Date().toISOString() })
+      .eq('id', row.id)
+      .select('id');
 
-    console.log("SAVE: Update result:", updated, "Error:", updateError);
     if (updateError) throw new Error(`Update failed: ${updateError.message}`);
     if (!updated || updated.length === 0) {
-      throw new Error("Update ran but no rows were modified. Check Supabase RLS policies for the settings table.");
+      throw new Error('No rows were modified. Check the Supabase RLS policies for the settings table.');
     }
   } else {
-    const { error: insertError } = await supabase
-      .from("settings")
-      .insert([{ active_theme: theme }]);
-    console.log("SAVE: Insert error:", insertError);
+    const { error: insertError } = await supabase.from('settings').insert([{ active_theme: theme }]);
     if (insertError) throw new Error(`Insert failed: ${insertError.message}`);
   }
 
-  localStorage.setItem("theme", theme);
-  console.log("SAVE: Done. localStorage set to:", theme);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch (error) {
+    // Storage can be blocked (private mode); the DB is the source of truth anyway.
+  }
 };

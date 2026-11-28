@@ -1,24 +1,12 @@
 import { supabase } from './client';
 
 export const getProfile = async (userId) => {
-  if (!userId) {
-     // If no specific userId, try to get the first one (portfolio owner)
-     const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .limit(1)
-      .single();
-    if (error && error.code !== 'PGRST116') throw error;
-    return data;
-  }
+  let query = supabase.from('profiles').select('*');
+  // Without a userId we load the portfolio owner (the first profile).
+  query = userId ? query.eq('id', userId) : query.limit(1);
 
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', userId)
-    .single();
-  
-  if (error && error.code !== 'PGRST116') throw error;
+  const { data, error } = await query.maybeSingle();
+  if (error) throw error;
   return data;
 };
 
@@ -26,6 +14,6 @@ export const updateProfile = async (userId, profileData) => {
   const { error } = await supabase
     .from('profiles')
     .upsert({ id: userId, ...profileData, updated_at: new Date() });
-  
+
   if (error) throw error;
 };

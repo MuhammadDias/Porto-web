@@ -1,203 +1,136 @@
-require('dotenv').config();
+/**
+ * Production / self-hosted server.
+ *
+ *   node server.js
+ *
+ * - POST /api/generate-description  (admin only, rate limited)
+ * - GET  /api/health
+ * - Serves the React build (./build) with SPA fallback when SERVE_STATIC=true,
+ *   so a single Node process can host the whole site behind Nginx.
+ */
+const path = require('path');
+const fs = require('fs');
+
+// .env.local overrides .env (same as Create React App).
+require('dotenv').config({ path: path.join(__dirname, '.env.local'), quiet: true });
+require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
+
 const express = require('express');
 const cors = require('cors');
-const dns = require('dns');
-const https = require('https');
+const { handleGenerateDescription } = require('./lib/generateDescription');
+
+const PORT = Number(process.env.PORT) || 5000;
+const HOST = process.env.HOST || '127.0.0.1';
+const BUILD_DIR = path.join(__dirname, 'build');
+const SERVE_STATIC = process.env.SERVE_STATIC === 'true';
+const isProduction = process.env.NODE_ENV === 'production';
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+app.disable('x-powered-by');
+// Behind Nginx / Cloudflare: use the real client IP for rate limiting.
+app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
 
-// Google DNS resolver (fixes ISP DNS issues)
-const resolver = new dns.Resolver();
-resolver.setServers(['8.8.8.8', '8.8.4.4', '1.1.1.1']);
+/* ---------------- CORS ---------------- */
+const allowedOrigins = (process.env.CORS_ORIGINS || (isProduction ? '' : 'http://localhost:3000,http://127.0.0.1:3000'))
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
-function dnsResolve(hostname) {
-  return new Promise((resolve, reject) => {
-    resolver.resolve4(hostname, (err, addresses) => {
-      if (err) reject(err);
-      else resolve(addresses[0]);
-    });
-  });
-}
+app.use(
+  '/api',
+  cors({
+    origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin)),
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    maxAge: 600,
+  })
+);
 
-// HTTPS fetch with Google DNS + proper TLS SNI
-function safeFetch(url, options = {}) {
-  return new Promise(async (resolve, reject) => {
-    try {
-      const urlObj = new URL(url);
-      const hostname = urlObj.hostname;
-      const ip = await dnsResolve(hostname);
-      console.log(`🌐 DNS: ${hostname} -> ${ip}`);
+app.use(express.json({ limit: '10kb' }));
 
-      const bodyStr = options.body || '';
-      const reqOptions = {
-        hostname: ip,
-        port: 443,
-        path: urlObj.pathname + urlObj.search,
-        method: options.method || 'GET',
-        headers: {
-          ...options.headers,
-          Host: hostname,
-          Connection: 'close',
-          ...(bodyStr ? { 'Content-Length': Buffer.byteLength(bodyStr) } : {}),
-        },
-        servername: hostname,
-      };
+/* ---------------- Rate limit (in memory, per IP) ---------------- */
+const RATE_WINDOW_MS = 10 * 60 * 1000;
+const RATE_MAX = Number(process.env.AI_RATE_LIMIT) || 20;
+const hits = new Map();
 
-      const req = https.request(reqOptions, (res) => {
-        console.log(`📡 Response Status: ${res.statusCode}`);
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
-        res.on('end', () => {
-          resolve({
-            ok: res.statusCode >= 200 && res.statusCode < 300,
-            status: res.statusCode,
-            json: () => Promise.resolve(JSON.parse(data)),
-            text: () => Promise.resolve(data),
-          });
-        });
-      });
-
-      req.setTimeout(30000, () => {
-        req.destroy();
-        reject(new Error('Request Timeout (30s)'));
-      });
-
-      req.on('error', (err) => {
-        console.error('❌ Request Error:', err.message);
-        reject(err);
-      });
-      if (bodyStr) req.write(bodyStr);
-      req.end();
-    } catch (err) {
-      reject(err);
-    }
-  });
-}
-
-// HuggingFace API Key
-const HF_API_KEY = process.env.HF_API_KEY;
-
-if (!HF_API_KEY || HF_API_KEY === 'YOUR_HF_TOKEN_HERE') {
-  console.error('❌ HF_API_KEY NOT SET!');
-}
-
-app.post('/generate-description', async (req, res) => {
-  try {
-    const { github_url } = req.body;
-
-    if (!github_url || !github_url.includes('github.com/')) {
-      return res.status(400).json({ error: 'Invalid GitHub URL' });
-    }
-
-    const parts = github_url.split('github.com/')[1].split('/');
-    const owner = parts[0];
-    const repo = parts[1];
-
-    console.log(`\n📦 Fetching README for ${owner}/${repo}...`);
-
-    // --- STEP 1: Get README from GitHub ---
-    let readme = '';
-
-    const readmeRes = await safeFetch(`https://api.github.com/repos/${owner}/${repo}/readme`, {
-      headers: { Accept: 'application/vnd.github.v3.raw', 'User-Agent': 'porto-web-server' },
-    });
-
-    if (!readmeRes.ok) {
-      console.warn('⚠️  README not found, falling back to repo info...');
-
-      const repoRes = await safeFetch(`https://api.github.com/repos/${owner}/${repo}`, {
-        headers: { Accept: 'application/vnd.github.v3+json', 'User-Agent': 'porto-web-server' },
-      });
-      const repoData = await repoRes.json();
-      readme = `Repository: ${repoData.name}\nDescription: ${repoData.description || 'No description'}\nLanguage: ${repoData.language || 'Unknown'}\nTopics: ${(repoData.topics || []).join(', ') || 'None'}`;
-    } else {
-      readme = await readmeRes.text();
-    }
-
-    // --- STEP 2: Validate README ---
-    if (!readme || readme.length < 20) {
-      readme = `GitHub project called ${repo} by ${owner}. No detailed README available.`;
-    }
-
-    // HuggingFace BART has a strict token limit. Keep input around ~2000 chars.
-    const truncatedReadme = readme.substring(0, 2000);
-    console.log(`📄 README length: ${truncatedReadme.length} chars`);
-
-    // --- STEP 3: Send to HuggingFace ---
-    console.log('🤖 Sending to HuggingFace AI...');
-
-    // Use a FASTER distilbart model
-    const hfUrl = 'https://router.huggingface.co/hf-inference/models/sshleifer/distilbart-cnn-12-6';
-
-    let aiRes = await safeFetch(hfUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${HF_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        inputs: `Summarize this GitHub project into a long professional portfolio description :\n\n${truncatedReadme}`
-      }),
-    });
-
-    // --- STEP 4: Handle HuggingFace Response ---
-    if (!aiRes.ok) {
-      const errorText = await aiRes.text();
-      console.error('❌ HF HTTP ERROR:', aiRes.status, errorText);
-
-      // Model loading (503) - wait and retry once
-      if (aiRes.status === 503) {
-        console.log('⏳ Model is loading, retrying in 10s...');
-        await new Promise((r) => setTimeout(r, 10000));
-
-        aiRes = await safeFetch(hfUrl, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${HF_API_KEY}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            inputs: `Summarize this GitHub project into a long professional portfolio description :\n\n${truncatedReadme}`
-          }),
-        });
-
-        if (!aiRes.ok) {
-          return res.json({ description: 'AI model is loading. Please try again in a few seconds.' });
-        }
-      } else {
-        return res.json({ description: 'AI request failed: HTTP ' + aiRes.status });
-      }
-    }
-
-    const aiData = await aiRes.json();
-    console.log('🔍 HF RESPONSE:', JSON.stringify(aiData, null, 2));
-
-    if (aiData.error) {
-      console.error('❌ HF ERROR:', aiData.error);
-      return res.json({ description: 'AI error: ' + aiData.error });
-    }
-
-    // --- STEP 5: Parse response ---
-    let description = 'No description generated';
-
-    // HuggingFace returns an array: [{ "summary_text": "..." }]
-    if (Array.isArray(aiData) && aiData.length > 0 && aiData[0].summary_text) {
-      description = aiData[0].summary_text;
-    }
-
-    console.log('✅ Description:', description);
-    res.json({ description });
-  } catch (err) {
-    console.error('❌ Error:', err);
-    res.status(500).json({ error: 'Failed to generate description' });
+function rateLimit(req, res, next) {
+  const now = Date.now();
+  const key = req.ip;
+  const entry = hits.get(key) || { count: 0, reset: now + RATE_WINDOW_MS };
+  if (now > entry.reset) {
+    entry.count = 0;
+    entry.reset = now + RATE_WINDOW_MS;
   }
+  entry.count += 1;
+  hits.set(key, entry);
+  if (entry.count > RATE_MAX) {
+    res.setHeader('Retry-After', Math.ceil((entry.reset - now) / 1000));
+    return res.status(429).json({ error: 'Too many requests, try again later' });
+  }
+  return next();
+}
+
+setInterval(() => {
+  const now = Date.now();
+  hits.forEach((entry, key) => {
+    if (now > entry.reset) hits.delete(key);
+  });
+}, RATE_WINDOW_MS).unref();
+
+/* ---------------- API ---------------- */
+app.get('/api/health', (_req, res) => res.json({ ok: true }));
+
+const generateDescription = async (req, res) => {
+  const result = await handleGenerateDescription({ authorization: req.get('authorization'), body: req.body });
+  res.status(result.status).json(result.body);
+};
+
+app.post('/api/generate-description', rateLimit, generateDescription);
+// Legacy path used by older frontend builds.
+app.post('/generate-description', rateLimit, generateDescription);
+
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
+
+/* ---------------- Static React build ---------------- */
+if (SERVE_STATIC) {
+  if (!fs.existsSync(path.join(BUILD_DIR, 'index.html'))) {
+    console.warn('SERVE_STATIC=true but ./build is missing. Run `npm run build` first.');
+  }
+
+  // Hashed assets can be cached forever; index.html and sw.js must never be cached.
+  app.use(
+    '/static',
+    express.static(path.join(BUILD_DIR, 'static'), { immutable: true, maxAge: '1y', index: false })
+  );
+  app.use(
+    express.static(BUILD_DIR, {
+      index: false,
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('sw.js') || filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+      },
+    })
+  );
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    res.setHeader('Cache-Control', 'no-cache');
+    return res.sendFile(path.join(BUILD_DIR, 'index.html'));
+  });
+}
+
+/* ---------------- Errors ---------------- */
+// Malformed JSON and other unexpected errors.
+// eslint-disable-next-line no-unused-vars
+app.use((err, _req, res, _next) => {
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON body' });
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Request body too large' });
+  console.error(err);
+  return res.status(500).json({ error: 'Internal Server Error' });
 });
 
-app.listen(5000, () => {
-  console.log('🚀 Server running on http://localhost:5000');
-  console.log('🔑 HuggingFace Key:', HF_API_KEY && HF_API_KEY !== 'YOUR_HF_TOKEN_HERE' ? 'SET ✅' : 'MISSING ❌');
-  console.log('🌐 DNS: Google (8.8.8.8)');
-  console.log('🧠 Model: facebook/bart-large-cnn (via new HF router)');
+app.listen(PORT, HOST, () => {
+  console.log(`Server running on http://${HOST}:${PORT}`);
+  console.log(`  OpenRouter key: ${process.env.OPENROUTER_API_KEY ? 'set' : 'MISSING'}`);
+  console.log(`  Model:          ${process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini'}`);
+  console.log(`  Static build:   ${SERVE_STATIC ? BUILD_DIR : 'disabled (SERVE_STATIC=false)'}`);
+  console.log(`  CORS origins:   ${allowedOrigins.join(', ') || '(same-origin only)'}`);
 });

@@ -1,3 +1,5 @@
+import { supabase } from './client';
+
 export * from './projectApi';
 export * from './profileApi';
 export * from './likeApi';
@@ -6,20 +8,18 @@ export * from './contactApi';
 export * from './skillsApi';
 export * from './settingsApi';
 
-import { supabase } from './client';
-
 /**
  * Image Upload Helper
  */
 export const uploadImage = async (file, bucket) => {
   if (!file) return null;
-  const fileExt = file.name.split('.').pop();
-  const fileName = `${Math.random()}.${fileExt}`;
-  const filePath = `${fileName}`;
+  const fileExt = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+  const unique = window.crypto?.randomUUID ? window.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const filePath = `${unique}.${fileExt}`;
 
   const { error: uploadError } = await supabase.storage
     .from(bucket)
-    .upload(filePath, file);
+    .upload(filePath, file, { cacheControl: '31536000', contentType: file.type || undefined, upsert: false });
 
   if (uploadError) {
     throw uploadError;
@@ -36,10 +36,10 @@ export const ensureProfileExists = async (user) => {
   if (!user) return;
   const { data: profile } = await supabase
     .from('profiles')
-    .select('*')
+    .select('id')
     .eq('id', user.id)
-    .single();
-    
+    .maybeSingle();
+
   if (!profile) {
     const { error } = await supabase
       .from('profiles')

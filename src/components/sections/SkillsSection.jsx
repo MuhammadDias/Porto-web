@@ -1,51 +1,35 @@
 import React from 'react';
-import { COLORS } from '../shared/SpotifyConstants';
+import { useLanguage } from '../../i18n';
 
-export default function SkillsSection({ skills, mobileView }) {
-  if (!skills || skills.length === 0) return null;
+const clampLevel = (level) => Math.min(100, Math.max(0, Number(level) || 0));
+
+export default function SkillsSection({ skills }) {
+  const { t } = useLanguage();
+
+  if (!skills?.length) {
+    return (
+      <div className="sp-empty" style={{ marginTop: 16 }}>
+        {t('about.noSkills')}
+      </div>
+    );
+  }
 
   return (
-    <div style={{ marginBottom: "24px", marginTop: mobileView ? "24px" : "32px" }} id="skills">
-      <div
-        style={{
-          display: "none",
-        }}
-      >
-        {/* Title moved to parent wrapper in SpotifyPortfolio for tabs consistency */}
-      </div>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: mobileView ? "1fr" : "repeat(2, 1fr)",
-          gap: mobileView ? "12px" : "16px",
-        }}
-      >
-        {skills.map((skill, index) => (
-          <div
-            key={skill.id || index}
-            style={{
-              background: COLORS.bgCard,
-              borderRadius: "12px",
-              padding: mobileView ? "16px" : "20px",
-              border: `1px solid ${COLORS.border}`,
-              display: "flex",
-              alignItems: "center",
-              gap: "20px",
-            }}
-          >
-            <div style={{ flex: 1 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
-                <span style={{ fontWeight: 600, color: COLORS.white, fontSize: mobileView ? "14px" : "16px" }}>{skill.name}</span>
-                <span style={{ color: COLORS.accent, fontSize: mobileView ? "12px" : "14px", fontWeight: 700 }}>{skill.level}%</span>
-              </div>
-              <div style={{ width: "100%", height: mobileView ? "6px" : "8px", background: "rgba(255,255,255,0.1)", borderRadius: "3px", overflow: "hidden" }}>
-                <div style={{ width: `${skill.level}%`, height: "100%", background: COLORS.accent, borderRadius: "3px" }} />
-              </div>
+    <div className="sp-skills">
+      {skills.map((skill, index) => {
+        const level = clampLevel(skill.level);
+        return (
+          <div className="sp-skill" key={skill.id || index}>
+            <div className="sp-skill-head">
+              <span>{skill.name}</span>
+              <span>{level}%</span>
+            </div>
+            <div className="sp-skill-track" role="progressbar" aria-valuenow={level} aria-valuemin={0} aria-valuemax={100} aria-label={skill.name}>
+              <span style={{ width: `${level}%` }} />
             </div>
           </div>
-        ))}
-      </div>
+        );
+      })}
     </div>
   );
 }
