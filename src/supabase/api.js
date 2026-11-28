@@ -1,4 +1,4 @@
-import { supabase } from './client';
+import { supabase, toStoredUrl } from './client';
 
 export * from './projectApi';
 export * from './profileApi';
@@ -26,7 +26,7 @@ export const uploadImage = async (file, bucket) => {
   }
 
   const { data } = supabase.storage.from(bucket).getPublicUrl(filePath);
-  return data.publicUrl;
+  return toStoredUrl(data.publicUrl);
 };
 
 /**
