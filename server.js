@@ -92,6 +92,29 @@ const AI_BASE_URL = (process.env.AI_BASE_URL || '').replace(/\/+$/, '');
 const AI_API_KEY = process.env.AI_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || '';
 
+// Baca balasan chat completion: JSON biasa, atau SSE stream ("data: {...}") yang
+// dikirim sebagian provider walaupun stream=false.
+function parseChatResponse(text) {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('data:')) {
+    const data = JSON.parse(trimmed);
+    return data?.choices?.[0]?.message?.content?.trim() || '';
+  }
+  let out = '';
+  for (const line of trimmed.split('\n')) {
+    const payload = line.replace(/^data:\s*/, '').trim();
+    if (!line.startsWith('data:') || !payload || payload === '[DONE]') continue;
+    try {
+      const chunk = JSON.parse(payload);
+      const choice = chunk?.choices?.[0];
+      out += choice?.delta?.content ?? choice?.message?.content ?? '';
+    } catch {
+      /* abaikan baris yang bukan JSON */
+    }
+  }
+  return out.trim();
+}
+
 async function generateWithOpenAICompatible(readme, owner, repo) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 60000);
@@ -105,6 +128,7 @@ async function generateWithOpenAICompatible(readme, owner, repo) {
       },
       body: JSON.stringify({
         model: AI_MODEL,
+        stream: false,
         temperature: 0.7,
         max_tokens: 400,
         messages: [
@@ -126,8 +150,7 @@ async function generateWithOpenAICompatible(readme, owner, repo) {
       console.error('❌ AI HTTP ERROR:', r.status, text.slice(0, 500));
       return { error: `AI request failed: HTTP ${r.status}` };
     }
-    const data = JSON.parse(text);
-    const content = data?.choices?.[0]?.message?.content?.trim();
+    const content = parseChatResponse(text);
     return content ? { description: content } : { error: 'AI returned empty response' };
   } catch (err) {
     console.error('❌ AI error:', err.message);
