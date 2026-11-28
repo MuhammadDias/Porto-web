@@ -17,6 +17,16 @@ Data yang dipindah dari project cloud `web-porto`: 9 tabel public, 1 akun admin
 
 ---
 
+> **Belum punya domain?** Semua bisa jalan di `http://IP_VPS`. Bedanya:
+> - Langkah 3: `sudo bash deploy/supabase/setup-supabase.sh http://IP_VPS http://IP_VPS`
+> - Langkah 4: pakai `deploy/nginx/porto-ip.conf`, dan **tanpa certbot**
+> - Langkah 7: `-v new=http://IP_VPS`
+> - Langkah 8: di `.env` isi `REACT_APP_SUPABASE_URL=http://IP_VPS`
+>
+> Catatan: tanpa HTTPS, password admin dikirim tanpa enkripsi. Ini oke untuk sementara,
+> tapi sebaiknya segera pakai domain. Nanti cukup jalankan ulang langkah 3, 4, 7 dan 8
+> dengan domain barunya.
+
 ## 0. Persiapan
 
 - **VPS**: Ubuntu 22.04/24.04, minimal **2 GB RAM + 2 GB swap** (4 GB lebih nyaman).
