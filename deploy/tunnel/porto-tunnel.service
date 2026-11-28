@@ -1,0 +1,12 @@
+[Unit]
+Description=Porto Web - Cloudflare quick tunnel
+After=network-online.target docker.service nginx.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/bin/bash __REPO__/deploy/tunnel/porto-tunnel.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

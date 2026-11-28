@@ -6,7 +6,7 @@ export * from './contactApi';
 export * from './skillsApi';
 export * from './settingsApi';
 
-import { supabase } from './client';
+import { supabase, toStoredUrl } from './client';
 
 /**
  * Image Upload Helper
@@ -26,7 +26,7 @@ export const uploadImage = async (file, bucket) => {
   }
 
   const { data } = supabase.storage.from(bucket).getPublicUrl(filePath);
-  return data.publicUrl;
+  return toStoredUrl(data.publicUrl);
 };
 
 /**
