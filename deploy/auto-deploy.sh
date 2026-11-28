@@ -2,8 +2,11 @@
 # Auto-deploy: cek GitHub, kalau ada commit baru -> pull, build, deploy,
 # lalu kirim kabar ke Telegram.
 #
-#   bash deploy/auto-deploy.sh           # deploy hanya kalau ada commit baru
-#   bash deploy/auto-deploy.sh --force   # deploy sekarang walaupun tidak ada commit baru
+#   bash deploy/auto-deploy.sh                # deploy hanya kalau ada commit baru (mode cron)
+#   bash deploy/auto-deploy.sh --check        # cek saja: ada update di GitHub atau tidak
+#   bash deploy/auto-deploy.sh --force        # deploy sekarang (pull kode terbaru + build)
+#   bash deploy/auto-deploy.sh --force --bg   # sama, tapi jalan di background (untuk Hermes);
+#                                             # hasilnya dikirim ke Telegram
 #
 # Dipasang lewat: bash deploy/install-auto-deploy.sh
 # Konfigurasi Telegram (opsional): ~/.config/porto-deploy.env
@@ -12,13 +15,34 @@
 set -uo pipefail
 export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
 
+# Kalau dijalankan sebagai root (mis. oleh agent), jalankan ulang sebagai pemilik repo,
+# supaya pm2/npm memakai user yang sama seperti biasanya.
+if [ "$(id -u)" -eq 0 ]; then
+  OWNER="$(stat -c %U "$(cd "$(dirname "$0")/.." && pwd)")"
+  if [ "$OWNER" != "root" ]; then
+    exec sudo -u "$OWNER" -H bash "$0" "$@"
+  fi
+fi
+
+MODE="auto"; BG=0
+for arg in "$@"; do
+  case "$arg" in
+    --check) MODE="check" ;;
+    --force) MODE="force" ;;
+    --bg)    BG=1 ;;
+  esac
+done
+
 # Script ini ikut ter-update saat git pull. Supaya bash tidak membaca file yang
 # berubah di tengah jalan, jalankan dari salinan.
 if [ -z "${PORTO_DEPLOY_COPY:-}" ]; then
   REPO="$(cd "$(dirname "$0")/.." && pwd)"
   mkdir -p "$HOME/.porto-deploy"
-  cp "$0" "$HOME/.porto-deploy/run.sh"
-  PORTO_DEPLOY_COPY=1 REPO="$REPO" exec bash "$HOME/.porto-deploy/run.sh" "$@"
+  RUN="$HOME/.porto-deploy/run-$$.sh"
+  cp "$0" "$RUN"
+  trap 'rm -f "$RUN"' EXIT
+  PORTO_DEPLOY_COPY=1 REPO="$REPO" bash "$RUN" "$@"
+  exit $?
 fi
 
 CONFIG="${PORTO_DEPLOY_CONFIG:-$HOME/.config/porto-deploy.env}"
@@ -29,7 +53,9 @@ mkdir -p "$LOG_DIR"
 
 # Satu deploy dalam satu waktu
 exec 9>"$LOG_DIR/lock"
-flock -n 9 || { echo "Deploy lain sedang jalan, dilewati."; exit 0; }
+if [ "$MODE" != "check" ]; then
+  flock -n 9 || { echo "Deploy lain sedang jalan, dilewati."; exit 0; }
+fi
 
 notify() {
   [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ] || return 0
@@ -49,8 +75,33 @@ fi
 
 LOCAL="$(git rev-parse HEAD)"
 REMOTE="$(git rev-parse "origin/$BRANCH")"
-if [ "$LOCAL" = "$REMOTE" ] && [ "${1:-}" != "--force" ]; then
+
+if [ "$MODE" = "check" ]; then
+  echo "Branch       : $BRANCH"
+  echo "Versi di VPS : $(git log -1 --format='%h %s (%cr)' HEAD)"
+  if [ "$LOCAL" = "$REMOTE" ]; then
+    echo "Status       : SUDAH TERBARU, tidak ada update di GitHub."
+  else
+    echo "Status       : ADA UPDATE, $(git rev-list --count HEAD.."origin/$BRANCH") commit baru:"
+    git log --format='  - %h %s (%an, %cr)' HEAD.."origin/$BRANCH" | head -20
+  fi
+  echo "Website      : $(cat /var/lib/porto-tunnel/url 2>/dev/null || echo '-')"
+  exit 0
+fi
+
+if [ "$LOCAL" = "$REMOTE" ] && [ "$MODE" != "force" ]; then
   exit 0   # tidak ada update
+fi
+
+if [ "$BG" = "1" ]; then
+  # Lepas ke background; lock dilepas dulu supaya proses anak bisa mengambilnya.
+  flock -u 9; exec 9>&-
+  sleep 0
+  nohup env PORTO_DEPLOY_COPY= bash "$REPO/deploy/auto-deploy.sh" --force \
+    >>"$LOG_DIR/cron.log" 2>&1 < /dev/null &
+  echo "Deploy dimulai di background (commit: $(git log -1 --format='%h %s' "origin/$BRANCH"))."
+  echo "Hasilnya dikirim ke Telegram dalam 3-10 menit. Log: $LOG_DIR/cron.log"
+  exit 0
 fi
 
 COMMIT_MSG="$(git log -1 --format='%h %s' "origin/$BRANCH")"

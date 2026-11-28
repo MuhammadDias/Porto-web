@@ -87,17 +87,20 @@ Tunnel otomatis jalan lagi kalau VPS reboot (dengan URL baru).
 | Restart tunnel (dapat URL baru) | `sudo systemctl restart porto-tunnel` |
 | Log tunnel | `sudo journalctl -u porto-tunnel -n 50 --no-pager` |
 
-## Auto-deploy setelah `git push` (+ notifikasi Telegram)
+## Deploy lewat chat Telegram (Hermes) + notifikasi
 
 ```bash
-cd /var/www/porto-web && bash deploy/install-auto-deploy.sh     # TANPA sudo
+cd /var/www/porto-web && bash deploy/install-auto-deploy.sh          # TANPA sudo
+# atau, kalau mau juga otomatis tiap 3 menit:
+bash deploy/install-auto-deploy.sh --cron
 ```
-VPS mengecek GitHub tiap 3 menit (branch yang sedang di-checkout). Ada commit baru ->
-pull, build, deploy, lalu kirim kabar ke Telegram. Kalau build gagal, website lama tetap jalan.
+Ini memasang skill Hermes `porto-deploy`. Setelah itu chat Hermes di Telegram:
+- "cek update porto" -> Hermes cek apakah ada commit baru di GitHub
+- "deploy porto"     -> pull + build + deploy di background, hasilnya dikirim ke Telegram
 
 | Perlu | Perintah |
 |---|---|
-| Deploy sekarang juga | `bash deploy/auto-deploy.sh --force` |
-| Riwayat auto-deploy | `tail -n 20 ~/.porto-deploy/cron.log` |
+| Cek update | `bash deploy/auto-deploy.sh --check` |
+| Deploy sekarang | `bash deploy/auto-deploy.sh --force` |
+| Riwayat deploy | `tail -n 20 ~/.porto-deploy/cron.log` |
 | Ubah token/chat Telegram | `nano ~/.config/porto-deploy.env` |
-| Matikan auto-deploy | `crontab -l \| grep -v auto-deploy.sh \| crontab -` |
