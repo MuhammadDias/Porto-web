@@ -86,3 +86,18 @@ Tunnel otomatis jalan lagi kalau VPS reboot (dengan URL baru).
 | Lihat URL sekarang | `cat /var/lib/porto-tunnel/url` |
 | Restart tunnel (dapat URL baru) | `sudo systemctl restart porto-tunnel` |
 | Log tunnel | `sudo journalctl -u porto-tunnel -n 50 --no-pager` |
+
+## Auto-deploy setelah `git push` (+ notifikasi Telegram)
+
+```bash
+cd /var/www/porto-web && bash deploy/install-auto-deploy.sh     # TANPA sudo
+```
+VPS mengecek GitHub tiap 3 menit (branch yang sedang di-checkout). Ada commit baru ->
+pull, build, deploy, lalu kirim kabar ke Telegram. Kalau build gagal, website lama tetap jalan.
+
+| Perlu | Perintah |
+|---|---|
+| Deploy sekarang juga | `bash deploy/auto-deploy.sh --force` |
+| Riwayat auto-deploy | `tail -n 20 ~/.porto-deploy/cron.log` |
+| Ubah token/chat Telegram | `nano ~/.config/porto-deploy.env` |
+| Matikan auto-deploy | `crontab -l \| grep -v auto-deploy.sh \| crontab -` |
