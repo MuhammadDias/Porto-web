@@ -83,7 +83,8 @@ if (!HF_API_KEY || HF_API_KEY === 'YOUR_HF_TOKEN_HERE') {
   console.error('❌ HF_API_KEY NOT SET!');
 }
 
-app.post('/generate-description', async (req, res) => {
+// '/api/...' dipakai di production (Nginx), '/generate-description' untuk dev lokal
+app.post(['/generate-description', '/api/generate-description'], async (req, res) => {
   try {
     const { github_url } = req.body;
 
@@ -195,8 +196,11 @@ app.post('/generate-description', async (req, res) => {
   }
 });
 
-app.listen(5000, () => {
-  console.log('🚀 Server running on http://localhost:5000');
+const PORT = process.env.PORT || 5000;
+const HOST = process.env.HOST || '0.0.0.0';
+
+app.listen(PORT, HOST, () => {
+  console.log(`🚀 Server running on http://${HOST}:${PORT}`);
   console.log('🔑 HuggingFace Key:', HF_API_KEY && HF_API_KEY !== 'YOUR_HF_TOKEN_HERE' ? 'SET ✅' : 'MISSING ❌');
   console.log('🌐 DNS: Google (8.8.8.8)');
   console.log('🧠 Model: facebook/bart-large-cnn (via new HF router)');
