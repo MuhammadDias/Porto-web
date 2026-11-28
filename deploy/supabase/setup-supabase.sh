@@ -23,6 +23,17 @@ if ! command -v docker >/dev/null 2>&1; then
   curl -fsSL https://get.docker.com | sh
 fi
 
+# Pastikan Docker daemon jalan (dan auto-start saat reboot)
+if ! docker info >/dev/null 2>&1; then
+  echo "🐳 Menyalakan Docker daemon..."
+  systemctl enable --now docker || service docker start || true
+  sleep 3
+  docker info >/dev/null 2>&1 || {
+    echo "❌ Docker daemon tidak bisa jalan. Cek: sudo systemctl status docker / sudo journalctl -u docker -n 50"
+    exit 1
+  }
+fi
+
 # 1. Ambil folder docker/ dari repo resmi Supabase (sparse checkout, biar ringan)
 if [ ! -f "$INSTALL_DIR/docker/docker-compose.yml" ]; then
   echo "📥 Download Supabase docker config ke $INSTALL_DIR ..."
