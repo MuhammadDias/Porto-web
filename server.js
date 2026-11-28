@@ -83,6 +83,60 @@ if (!HF_API_KEY || HF_API_KEY === 'YOUR_HF_TOKEN_HERE') {
   console.error('❌ HF_API_KEY NOT SET!');
 }
 
+// AI OpenAI-compatible (9router, Hermes, Groq, Gemini, dll). Kalau AI_BASE_URL diisi,
+// ini yang dipakai; kalau kosong, pakai HuggingFace seperti sebelumnya.
+//   AI_BASE_URL=http://127.0.0.1:20128/v1
+//   AI_API_KEY=...
+//   AI_MODEL=nama-model
+const AI_BASE_URL = (process.env.AI_BASE_URL || '').replace(/\/+$/, '');
+const AI_API_KEY = process.env.AI_API_KEY || '';
+const AI_MODEL = process.env.AI_MODEL || '';
+
+async function generateWithOpenAICompatible(readme, owner, repo) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60000);
+  try {
+    const r = await fetch(`${AI_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(AI_API_KEY ? { Authorization: `Bearer ${AI_API_KEY}` } : {}),
+      },
+      body: JSON.stringify({
+        model: AI_MODEL,
+        temperature: 0.7,
+        max_tokens: 400,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You write concise, professional portfolio project descriptions. ' +
+              'Reply with only the description (one paragraph, 60-120 words, English), no headings, no markdown.',
+          },
+          {
+            role: 'user',
+            content: `GitHub project ${owner}/${repo}. README:\n\n${readme}`,
+          },
+        ],
+      }),
+    });
+    const text = await r.text();
+    if (!r.ok) {
+      console.error('❌ AI HTTP ERROR:', r.status, text.slice(0, 500));
+      return { error: `AI request failed: HTTP ${r.status}` };
+    }
+    const data = JSON.parse(text);
+    const content = data?.choices?.[0]?.message?.content?.trim();
+    return content ? { description: content } : { error: 'AI returned empty response' };
+  } catch (err) {
+    console.error('❌ AI error:', err.message);
+    return { error: 'AI request error: ' + err.message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // '/api/...' dipakai di production (Nginx), '/generate-description' untuk dev lokal
 app.post(['/generate-description', '/api/generate-description'], async (req, res) => {
   try {
@@ -125,6 +179,13 @@ app.post(['/generate-description', '/api/generate-description'], async (req, res
     // HuggingFace BART has a strict token limit. Keep input around ~2000 chars.
     const truncatedReadme = readme.substring(0, 2000);
     console.log(`📄 README length: ${truncatedReadme.length} chars`);
+
+    if (AI_BASE_URL) {
+      console.log(`🤖 Sending to ${AI_BASE_URL} (model: ${AI_MODEL || 'default'})...`);
+      const out = await generateWithOpenAICompatible(readme.substring(0, 6000), owner, repo);
+      console.log(out.description ? '✅ Description generated' : `❌ ${out.error}`);
+      return res.json({ description: out.description || out.error });
+    }
 
     // --- STEP 3: Send to HuggingFace ---
     console.log('🤖 Sending to HuggingFace AI...');
@@ -201,6 +262,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 
 app.listen(PORT, HOST, () => {
   console.log(`🚀 Server running on http://${HOST}:${PORT}`);
+  console.log('🤖 AI:', AI_BASE_URL ? `${AI_BASE_URL} (model: ${AI_MODEL || 'default'})` : 'HuggingFace');
   console.log('🔑 HuggingFace Key:', HF_API_KEY && HF_API_KEY !== 'YOUR_HF_TOKEN_HERE' ? 'SET ✅' : 'MISSING ❌');
   console.log('🌐 DNS: Google (8.8.8.8)');
   console.log('🧠 Model: facebook/bart-large-cnn (via new HF router)');
