@@ -94,7 +94,9 @@ cd /var/www/porto-web && bash deploy/install-auto-deploy.sh          # TANPA sud
 # atau, kalau mau juga otomatis tiap 3 menit:
 bash deploy/install-auto-deploy.sh --cron
 ```
-Ini memasang skill Hermes `porto-deploy`. Setelah itu chat Hermes di Telegram:
+Ini memasang "pintu deploy" (`deploy/hook/deploy-hook.js`, PM2 `porto-deploy-hook`) di
+`http://172.17.0.1:9876` (hanya untuk container Docker, pakai token) dan skill Hermes
+`porto-deploy`, supaya Hermes yang terminalnya di sandbox Docker tetap bisa cek/deploy. Setelah itu chat Hermes di Telegram:
 - "cek update porto" -> Hermes cek apakah ada commit baru di GitHub
 - "deploy porto"     -> pull + build + deploy di background, hasilnya dikirim ke Telegram
 

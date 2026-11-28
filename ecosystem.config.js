@@ -2,6 +2,21 @@
 // SERVE_STATIC=true, juga hasil build React).
 // Di VPS dengan deploy/ (Nginx menyajikan build sendiri) SERVE_STATIC tidak perlu.
 //   pm2 startOrReload ecosystem.config.js && pm2 save
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+// "Pintu deploy" untuk Hermes (deploy/hook) hanya dijalankan kalau tokennya sudah dibuat
+// oleh deploy/install-auto-deploy.sh.
+const deployConfig = path.join(os.homedir(), '.config', 'porto-deploy.env');
+const hasDeployHook = (() => {
+  try {
+    return /^DEPLOY_HOOK_TOKEN=.{24,}/m.test(fs.readFileSync(deployConfig, 'utf8'));
+  } catch (e) {
+    return false;
+  }
+})();
+
 module.exports = {
   apps: [
     {
@@ -17,5 +32,17 @@ module.exports = {
         HOST: '127.0.0.1',
       },
     },
+    ...(hasDeployHook
+      ? [
+          {
+            name: 'porto-deploy-hook',
+            script: 'deploy/hook/deploy-hook.js',
+            cwd: __dirname,
+            autorestart: true,
+            restart_delay: 5000,
+            max_memory_restart: '100M',
+          },
+        ]
+      : []),
   ],
 };

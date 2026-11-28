@@ -35,15 +35,34 @@ else
   echo "ℹ️  Auto-deploy tiap 3 menit TIDAK aktif (deploy lewat chat Hermes / manual)."
 fi
 
-# 4. Skill Hermes
+# 4. Deploy hook (untuk Hermes di sandbox Docker) + skill Hermes
+if ! grep -q '^DEPLOY_HOOK_TOKEN=' "$CONFIG"; then
+  echo "DEPLOY_HOOK_TOKEN=$(openssl rand -hex 24)" >> "$CONFIG"
+fi
+HOOK_TOKEN="$(grep '^DEPLOY_HOOK_TOKEN=' "$CONFIG" | cut -d= -f2-)"
+
+# Izinkan container Docker (172.16.0.0/12) mengakses port 9876 kalau UFW aktif
+if sudo ufw status 2>/dev/null | grep -q "Status: active"; then
+  sudo ufw allow from 172.16.0.0/12 to any port 9876 proto tcp >/dev/null
+fi
+
+( cd "$REPO" && pm2 startOrReload ecosystem.config.js >/dev/null && pm2 save >/dev/null )
+sleep 2
+if curl -s -m 5 -H "Authorization: Bearer $HOOK_TOKEN" http://172.17.0.1:9876/url >/dev/null; then
+  echo "✅ Deploy hook jalan di http://172.17.0.1:9876"
+else
+  echo "⚠️  Deploy hook belum merespons. Cek: pm2 logs porto-deploy-hook --lines 20 --nostream"
+fi
+
 if [ -d "$HOME/.hermes" ]; then
   mkdir -p "$HOME/.hermes/skills"
   rm -rf "$HOME/.hermes/skills/porto-deploy"
   cp -r "$REPO/deploy/hermes/porto-deploy" "$HOME/.hermes/skills/"
+  sed -i "s|__DEPLOY_HOOK_TOKEN__|${HOOK_TOKEN}|g" "$HOME/.hermes/skills/porto-deploy/SKILL.md"
+  chmod 600 "$HOME/.hermes/skills/porto-deploy/SKILL.md"
   echo "✅ Skill Hermes 'porto-deploy' terpasang di ~/.hermes/skills/porto-deploy"
 else
-  echo "⚠️  ~/.hermes tidak ditemukan untuk user ini. Salin manual:"
-  echo "    cp -r $REPO/deploy/hermes/porto-deploy <HOME_HERMES>/.hermes/skills/"
+  echo "⚠️  ~/.hermes tidak ditemukan untuk user ini; skill Hermes tidak dipasang."
 fi
 
 # 5. Tes kirim Telegram
