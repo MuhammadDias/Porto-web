@@ -1,5 +1,8 @@
 // Bump the version whenever caching rules change so old caches are dropped.
-const CACHE_NAME = 'porto-web-v3';
+const CACHE_NAME = 'porto-web-v4';
+// Supabase paths. On the VPS Supabase is served same-origin through Nginx,
+// so these must be excluded explicitly or live data (theme, projects) gets cached.
+const SUPABASE_PATHS = ['/rest/', '/auth/', '/storage/', '/realtime/', '/functions/', '/graphql/'];
 const CORE_ASSETS = ['/', '/index.html', '/offline.html'];
 
 self.addEventListener('install', (event) => {
@@ -27,6 +30,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   // Let the browser handle Supabase, fonts, EmailJS, embeds and the API directly.
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  if (SUPABASE_PATHS.some((prefix) => url.pathname.startsWith(prefix))) return;
 
   const acceptsHtml = request.mode === 'navigate' || (request.headers.get('accept') || '').includes('text/html');
 

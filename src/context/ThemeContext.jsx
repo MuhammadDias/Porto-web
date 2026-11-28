@@ -35,16 +35,24 @@ export const ThemeProvider = ({ children }) => {
 
   useEffect(() => {
     let active = true;
+    const request = getActiveTheme();
 
-    withTimeout(getActiveTheme(), THEME_FETCH_TIMEOUT_MS)
+    // The DB value always wins, even when it arrives after the timeout:
+    // otherwise a slow Supabase response would leave visitors stuck on the
+    // stale cached theme until their next reload.
+    request
       .then((dbTheme) => {
         if (!active) return;
         setActiveTheme(dbTheme);
         writeCachedTheme(dbTheme);
       })
       .catch(() => {
-        // Offline / slow / RLS issue: keep the cached (or default) theme.
-      })
+        // Offline / RLS issue: keep the cached (or default) theme.
+      });
+
+    // Stop blocking the UI after the timeout; the request above keeps running.
+    withTimeout(request, THEME_FETCH_TIMEOUT_MS)
+      .catch(() => {})
       .finally(() => {
         if (active) setLoading(false);
       });
