@@ -437,7 +437,7 @@ export default function SpotifyPortfolio() {
       {isMobile && (
         <nav className="sp-bottom-nav" aria-label="Bottom">
           {navItems
-            .filter((item) => item.id !== 'skills')
+            .filter((item) => item.id !== 'skills' && item.id !== 'cv')
             .map(({ id, labelKey, icon: Icon }) => (
               <button key={id} type="button" className={activeNav === id ? 'is-active' : ''} onClick={() => handleNavClick(id)} aria-current={activeNav === id ? 'true' : undefined}>
                 <Icon size={20} aria-hidden="true" />

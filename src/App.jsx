@@ -30,6 +30,7 @@ const ProtectedRoute = lazy(() => import('./admin/ProtectedRoute'));
 const Login = lazy(() => import('./admin/Login'));
 const SpotifyPortfolio = lazy(() => import('./components/layouts/SpotifyPortfolio'));
 const MaterialPortfolio = lazy(() => import('./components/layouts/MaterialPortfolio'));
+const CvPage = lazy(() => import('./cv/CvPage'));
 
 const toastStyles = {
   default: {
@@ -145,7 +146,10 @@ function AppContent() {
   }, [location.pathname, activeTheme, useCustomLayout]);
 
   let content;
-  if (themeLoading) {
+  if (location.pathname === '/cv' || location.pathname === '/cv/') {
+    // The CV is a standalone document page, identical in every theme.
+    content = <CvPage />;
+  } else if (themeLoading) {
     content = <ThemeLoader />;
   } else if (activeTheme === 'spotify_ui' && useCustomLayout) {
     content = <SpotifyPortfolio />;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { FiBookmark, FiGrid, FiHome, FiImage, FiMail, FiStar, FiUser, FiX, FiZap } from 'react-icons/fi';
+import { FiBookmark, FiFileText, FiGrid, FiHome, FiImage, FiMail, FiStar, FiUser, FiX, FiZap } from 'react-icons/fi';
 import { useLanguage } from '../../i18n';
 import { splitBio } from '../../utils/projectUtils';
 
@@ -9,6 +9,7 @@ export const NAV_ITEMS = [
   { id: 'about', labelKey: 'nav.about', icon: FiUser, path: '/about' },
   { id: 'skills', labelKey: 'nav.skills', icon: FiStar, path: '/about' },
   { id: 'contact', labelKey: 'nav.contact', icon: FiMail, path: '/contact' },
+  { id: 'cv', labelKey: 'cv.nav', icon: FiFileText, path: '/cv' },
   { id: 'saved', labelKey: 'nav.saved', icon: FiBookmark, path: '/saved-projects', requiresUser: true },
 ];
 

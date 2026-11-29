@@ -10,6 +10,7 @@ const navItems = [
   { key: 'nav.about', path: '/about' },
   { key: 'nav.projects', path: '/projects' },
   { key: 'nav.contact', path: '/contact' },
+  { key: 'cv.nav', path: '/cv' },
 ];
 
 const modes = [

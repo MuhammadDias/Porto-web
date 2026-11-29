@@ -160,6 +160,17 @@ const messages = {
       serverMessage: 'Sedang terjadi gangguan pada layanan. Coba beberapa saat lagi.',
       retry: 'Coba Lagi',
     },
+    cv: {
+      nav: 'CV',
+      title: 'Curriculum Vitae',
+      download: 'Download PDF',
+      generating: 'Membuat PDF...',
+      failed: 'Gagal membuat PDF. Coba lagi.',
+      loadFailed: 'CV belum bisa dimuat. Coba muat ulang halaman.',
+      empty: 'CV belum diisi.',
+      backToSite: 'Kembali ke situs',
+      atsNote: 'Format ATS-friendly · otomatis diperbarui dari portofolio',
+    },
   },
   en: {
     nav: {
@@ -316,6 +327,17 @@ const messages = {
       serverTitle: 'Server Trouble',
       serverMessage: 'The service is currently having trouble. Please try again shortly.',
       retry: 'Retry',
+    },
+    cv: {
+      nav: 'CV',
+      title: 'Curriculum Vitae',
+      download: 'Download PDF',
+      generating: 'Generating PDF...',
+      failed: 'Could not generate the PDF. Please try again.',
+      loadFailed: 'The CV could not be loaded. Please reload the page.',
+      empty: 'The CV has not been filled in yet.',
+      backToSite: 'Back to site',
+      atsNote: 'ATS-friendly format · updated automatically from the portfolio',
     },
   },
 };

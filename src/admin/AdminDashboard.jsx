@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { FiArrowLeft, FiCheck, FiCpu, FiEdit, FiImage, FiLogOut, FiSave, FiTrash2, FiUser, FiX } from 'react-icons/fi';
+import { FiArrowLeft, FiCheck, FiCpu, FiEdit, FiExternalLink, FiFileText, FiImage, FiLogOut, FiPlus, FiSave, FiTrash2, FiUser, FiX } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import { supabase } from '../supabase/client';
 import { ensureProfileExists, uploadImage } from '../supabase/api';
 import { getProfile, updateProfile } from '../supabase/profileApi';
 import { getActiveTheme, updateTheme } from '../supabase/settingsApi';
+import { getCvProfile, saveCvProfile } from '../supabase/cvApi';
+import { experienceRequest, generateAllCvText, generateCvText, getCandidateContext, profileSummaryRequest, projectRequest, toBulletList } from '../cv/cvAi';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { parseTags, splitCategories } from '../utils/projectUtils';
@@ -19,10 +21,13 @@ const TABS = [
   { id: 'projects', label: 'Projects', singular: 'project' },
   { id: 'experiences', label: 'Experiences', singular: 'experience' },
   { id: 'skills', label: 'Skills', singular: 'skill' },
+  { id: 'education', label: 'Education', singular: 'education' },
+  { id: 'certifications', label: 'Certifications', singular: 'certification' },
   { id: 'profile', label: 'Profile', singular: 'profile' },
+  { id: 'cv', label: 'CV', singular: 'CV' },
   { id: 'settings', label: 'Settings', singular: 'settings' },
 ];
-const LIST_TABS = ['projects', 'experiences', 'skills'];
+const LIST_TABS = ['projects', 'experiences', 'skills', 'education', 'certifications'];
 
 const THEME_OPTIONS = [
   { id: 'default', name: 'Classic', description: 'Monochrome editorial layout with orange accents.', swatches: ['#020202', '#ffffff', '#ff9a3c'] },
@@ -30,10 +35,46 @@ const THEME_OPTIONS = [
   { id: 'material_ui', name: 'Material 3', description: 'Soft neumorphic surfaces in teal, light & dark.', swatches: ['#f6f9ff', '#0d9488', '#6366f1'] },
 ];
 
-const defaultProjectForm = { title: '', category: 'web-design', description: '', image_url: '', image_file: null, project_url: '', code: '', tags: '' };
+const defaultProjectForm = { title: '', category: 'web-design', description: '', image_url: '', image_file: null, project_url: '', code: '', tags: '', show_in_cv: true, role_notes: '', cv_summary: '', cv_bullets: '' };
 const defaultProfileForm = { name: '', bio: '', avatar_url: '', avatar_file: null };
-const defaultExperienceForm = { title: '', company: '', category: '', start_date: '', end_date: '', description: '', current: false };
-const defaultSkillForm = { name: '', level: 80, category: 'frontend', icon: '*', order: 0 };
+const defaultExperienceForm = { title: '', company: '', category: '', start_date: '', end_date: '', description: '', current: false, show_in_cv: true, cv_bullets: '' };
+const defaultSkillForm = { name: '', level: 80, category: 'frontend', icon: '*', order: 0, show_in_cv: true };
+const defaultEducationForm = { institution: '', degree: '', field: '', start_date: '', end_date: '', current: false, gpa: '', description: '', show_in_cv: true };
+const defaultCertificationForm = { name: '', issuer: '', issue_date: '', credential_url: '', show_in_cv: true };
+const defaultCvForm = { full_name: '', headline: '', target_role: '', summary: '', email: '', phone: '', location: '', linkedin: '', github: '', website: '', languages: [], cv_language: 'en' };
+
+/** Textarea (one bullet per line) -> JSON array for the cv_bullets column. */
+const linesToBullets = (text) =>
+  String(text || '')
+    .split('\n')
+    .map((line) => line.replace(/^\s*[-*•]\s+/, '').trim())
+    .filter(Boolean);
+
+/** AI-written CV text for one project / experience, editable before saving. */
+const CvTextFields = ({ withSummary, summary, bullets, onChange, onGenerate, generating, canGenerate }) => (
+  <div className="space-y-2 rounded-lg border border-slate-700 p-3">
+    <div className="flex items-center justify-between gap-2">
+      <span className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
+        <FiFileText className="h-3.5 w-3.5" aria-hidden="true" /> CV text
+      </span>
+      <button type="button" onClick={onGenerate} disabled={generating || !canGenerate} className="btn-outline px-3 py-1 text-xs disabled:opacity-50">
+        <FiCpu className={`h-3.5 w-3.5 ${generating ? 'animate-spin' : ''}`} /> {generating ? 'Writing...' : 'Write with AI'}
+      </button>
+    </div>
+    {withSummary && (
+      <input type="text" value={summary} onChange={(event) => onChange({ cv_summary: event.target.value })} placeholder="One-line summary of what the project does" className="input-base" aria-label="CV summary" />
+    )}
+    <textarea rows="4" value={bullets} onChange={(event) => onChange({ cv_bullets: event.target.value })} placeholder="CV bullet points, one per line. Empty = the CV uses the description above." className="input-base resize-y text-sm" aria-label="CV bullet points" />
+  </div>
+);
+
+/** Turns null into '' so controlled inputs never switch to uncontrolled. */
+const emptyToBlank = (row) => Object.fromEntries(Object.entries(row || {}).map(([key, value]) => [key, value === null ? '' : value]));
+
+/** Turns '' into null so optional date / text columns are stored as empty. */
+const emptyToNull = (values) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value === '' ? null : value]));
+
+const formatPeriod = (row) => `${row.start_date || '?'} – ${row.current || !row.end_date ? 'Present' : row.end_date}`;
 
 const isGithubRepoUrl = (value) => /^https?:\/\/(www\.)?github\.com\/[\w.-]+\/[\w.-]+/i.test(String(value || '').trim());
 
@@ -205,6 +246,52 @@ const RowActions = ({ onEdit, onDelete, label }) => (
   </div>
 );
 
+const ShowInCvCheckbox = ({ checked, onChange }) => (
+  <label className="flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300">
+    <input type="checkbox" checked={checked !== false} onChange={(event) => onChange(event.target.checked)} />
+    <FiFileText className="h-4 w-4 text-slate-400" aria-hidden="true" />
+    Show in CV
+  </label>
+);
+
+/** One-click "in CV" switch in the list tables. */
+const CvToggle = ({ checked, onToggle, label }) => (
+  <button
+    type="button"
+    onClick={onToggle}
+    aria-pressed={checked}
+    aria-label={`${checked ? 'Remove' : 'Add'} "${label}" ${checked ? 'from' : 'to'} the CV`}
+    className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors active:scale-95 ${
+      checked ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25' : 'border border-slate-700 text-slate-500 hover:text-slate-300'
+    }`}
+  >
+    {checked ? 'In CV' : 'Hidden'}
+  </button>
+);
+
+const LanguagesEditor = ({ value, onChange }) => {
+  const rows = Array.isArray(value) ? value : [];
+  const update = (index, patch) => onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+
+  return (
+    <div className="space-y-2">
+      <span className="text-xs text-slate-400">Languages</span>
+      {rows.map((row, index) => (
+        <div key={index} className="flex gap-2">
+          <input type="text" value={row.name || ''} onChange={(event) => update(index, { name: event.target.value })} placeholder="Language (e.g. English)" className="input-base flex-1" aria-label={`Language ${index + 1}`} />
+          <input type="text" value={row.level || ''} onChange={(event) => update(index, { level: event.target.value })} placeholder="Level (e.g. Professional)" className="input-base flex-1" aria-label={`Language ${index + 1} level`} />
+          <button type="button" onClick={() => onChange(rows.filter((_, i) => i !== index))} className="rounded-md border border-red-900/60 px-3 text-red-400 hover:bg-red-950/40" aria-label={`Remove language ${index + 1}`}>
+            <FiX className="h-4 w-4" />
+          </button>
+        </div>
+      ))}
+      <button type="button" onClick={() => onChange([...rows, { name: '', level: '' }])} className="btn-outline w-full text-xs">
+        <FiPlus className="h-4 w-4" /> Add language
+      </button>
+    </div>
+  );
+};
+
 const AdminDashboard = () => {
   const navigate = useNavigate();
   const { activeTheme, setActiveTheme } = useAppTheme();
@@ -213,6 +300,14 @@ const AdminDashboard = () => {
   const [projects, setProjects] = useState([]);
   const [experiences, setExperiences] = useState([]);
   const [skills, setSkills] = useState([]);
+  const [education, setEducation] = useState([]);
+  const [certifications, setCertifications] = useState([]);
+  const [educationForm, setEducationForm] = useState(defaultEducationForm);
+  const [certificationForm, setCertificationForm] = useState(defaultCertificationForm);
+  const [cvForm, setCvForm] = useState(defaultCvForm);
+  const [cvAiBusy, setCvAiBusy] = useState(null); // 'project' | 'experience' | 'summary' | 'all'
+  const [bulkProgress, setBulkProgress] = useState(null);
+  const [onlyMissing, setOnlyMissing] = useState(true);
   const [listLoading, setListLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
@@ -247,6 +342,17 @@ const AdminDashboard = () => {
         const { data, error } = await supabase.from('skills').select('*').order('order', { ascending: true });
         if (error) throw error;
         setSkills(data || []);
+      } else if (tab === 'education') {
+        const { data, error } = await supabase.from('education').select('*').order('start_date', { ascending: false, nullsFirst: false });
+        if (error) throw error;
+        setEducation(data || []);
+      } else if (tab === 'certifications') {
+        const { data, error } = await supabase.from('certifications').select('*').order('issue_date', { ascending: false, nullsFirst: false });
+        if (error) throw error;
+        setCertifications(data || []);
+      } else if (tab === 'cv') {
+        const data = await getCvProfile();
+        setCvForm({ ...defaultCvForm, ...emptyToBlank(data), languages: Array.isArray(data?.languages) ? data.languages : [] });
       } else if (tab === 'settings') {
         const theme = await getActiveTheme();
         savedThemeRef.current = theme;
@@ -314,6 +420,66 @@ const AdminDashboard = () => {
     }
   };
 
+  /* ---------- CV text with AI ---------- */
+
+  const runCvAi = async (kind, buildRequest, apply) => {
+    if (cvAiBusy) return;
+    setCvAiBusy(kind);
+    try {
+      const context = await getCandidateContext();
+      const result = await generateCvText(await buildRequest(context), session?.access_token);
+      apply(result);
+      toast.success('CV text written. Review it, then save.');
+    } catch (error) {
+      toast.error(error.message || 'AI request failed');
+    } finally {
+      setCvAiBusy(null);
+    }
+  };
+
+  const generateProjectCvText = () =>
+    runCvAi(
+      'project',
+      (context) => projectRequest({ ...projectForm, tags: parseTags(projectForm.tags) }, context),
+      (result) => setProjectForm((prev) => ({ ...prev, cv_summary: result.summary, cv_bullets: result.bullets.join('\n') }))
+    );
+
+  const generateExperienceCvText = () =>
+    runCvAi(
+      'experience',
+      (context) => experienceRequest(experienceForm, context),
+      (result) => setExperienceForm((prev) => ({ ...prev, cv_bullets: result.bullets.join('\n') }))
+    );
+
+  // Uses what is typed in the CV tab right now, even before it is saved.
+  const generateProfileSummary = () =>
+    runCvAi(
+      'summary',
+      (context) =>
+        profileSummaryRequest(context, {
+          cv_language: cvForm.cv_language,
+          candidate: { headline: cvForm.headline, target_role: cvForm.target_role, summary: cvForm.summary, location: cvForm.location },
+        }),
+      (result) => setCvForm((prev) => ({ ...prev, summary: result.summary }))
+    );
+
+  const handleGenerateAll = async () => {
+    if (cvAiBusy) return;
+    setCvAiBusy('all');
+    setBulkProgress({ done: 0, total: 0, current: null });
+    try {
+      const { total, failed } = await generateAllCvText({ accessToken: session?.access_token, onlyMissing, onProgress: setBulkProgress });
+      if (total === 0) toast.success(onlyMissing ? 'Every item in the CV already has CV text.' : 'No items are shown in the CV.');
+      else if (failed.length === 0) toast.success(`CV text written for ${total} item${total === 1 ? '' : 's'}`);
+      else toast.error(`${total - failed.length} of ${total} done. Failed: ${failed.map((item) => item.label).join(', ')} (${failed[0].message})`, { duration: 8000 });
+    } catch (error) {
+      toast.error(error.message || 'Failed to generate CV text');
+    } finally {
+      setCvAiBusy(null);
+      setBulkProgress(null);
+    }
+  };
+
   const handleProjectSubmit = async (event) => {
     event.preventDefault();
     if (saving) return;
@@ -334,6 +500,10 @@ const AdminDashboard = () => {
         project_url: projectForm.project_url?.trim() || null,
         code: projectForm.code?.trim() || null,
         tags: JSON.stringify(parseTags(projectForm.tags)),
+        show_in_cv: projectForm.show_in_cv !== false,
+        role_notes: projectForm.role_notes?.trim() || null,
+        cv_summary: projectForm.cv_summary?.trim() || null,
+        cv_bullets: linesToBullets(projectForm.cv_bullets),
       };
 
       if (editingItem) {
@@ -387,7 +557,7 @@ const AdminDashboard = () => {
     setSaving(true);
     try {
       const { id, created_at: createdAt, ...rest } = experienceForm;
-      const payload = { ...rest, end_date: experienceForm.current ? null : experienceForm.end_date || null };
+      const payload = { ...rest, end_date: experienceForm.current ? null : experienceForm.end_date || null, cv_bullets: linesToBullets(experienceForm.cv_bullets) };
 
       const { error } = editingItem ? await supabase.from('experiences').update(payload).eq('id', editingItem) : await supabase.from('experiences').insert([payload]);
       if (error) throw error;
@@ -418,6 +588,82 @@ const AdminDashboard = () => {
       toast.error(error.message || 'Failed to save skill');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleEducationSubmit = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    if (!educationForm.current && educationForm.start_date && educationForm.end_date && educationForm.end_date < educationForm.start_date) {
+      toast.error('End date cannot be before the start date.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const { id, created_at: createdAt, ...rest } = educationForm;
+      const payload = emptyToNull({ ...rest, end_date: educationForm.current ? '' : educationForm.end_date });
+      const { error } = editingItem ? await supabase.from('education').update(payload).eq('id', editingItem) : await supabase.from('education').insert([payload]);
+      if (error) throw error;
+      toast.success(editingItem ? 'Education updated' : 'Education added');
+      setEducationForm(defaultEducationForm);
+      setEditingItem(null);
+      fetchData('education');
+    } catch (error) {
+      toast.error(error.message || 'Failed to save education');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCertificationSubmit = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
+      const { id, created_at: createdAt, ...rest } = certificationForm;
+      const payload = emptyToNull(rest);
+      const { error } = editingItem ? await supabase.from('certifications').update(payload).eq('id', editingItem) : await supabase.from('certifications').insert([payload]);
+      if (error) throw error;
+      toast.success(editingItem ? 'Certification updated' : 'Certification added');
+      setCertificationForm(defaultCertificationForm);
+      setEditingItem(null);
+      fetchData('certifications');
+    } catch (error) {
+      toast.error(error.message || 'Failed to save certification');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCvSubmit = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
+      const { id, updated_at: updatedAt, languages, ...rest } = cvForm;
+      const cleanLanguages = (languages || []).map((row) => ({ name: (row.name || '').trim(), level: (row.level || '').trim() })).filter((row) => row.name);
+      const trimmed = Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, typeof value === 'string' ? value.trim() : value]));
+      await saveCvProfile({ ...emptyToNull(trimmed), cv_language: cvForm.cv_language || 'en', languages: cleanLanguages });
+      setCvForm((prev) => ({ ...prev, languages: cleanLanguages }));
+      toast.success('CV details saved');
+    } catch (error) {
+      toast.error(error.message || 'Failed to save CV details');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const LIST_SETTERS = { projects: setProjects, experiences: setExperiences, skills: setSkills, education: setEducation, certifications: setCertifications };
+
+  /** Optimistic "show in CV" toggle straight from the list. */
+  const toggleShowInCv = async (table, row) => {
+    const next = row.show_in_cv === false;
+    const setRows = LIST_SETTERS[table];
+    setRows((rows) => rows.map((item) => (item.id === row.id ? { ...item, show_in_cv: next } : item)));
+    const { error } = await supabase.from(table).update({ show_in_cv: next }).eq('id', row.id);
+    if (error) {
+      setRows((rows) => rows.map((item) => (item.id === row.id ? { ...item, show_in_cv: !next } : item)));
+      toast.error(error.message || 'Could not update the CV setting');
     }
   };
 
@@ -468,11 +714,13 @@ const AdminDashboard = () => {
     if (activeTab === 'projects') setProjectForm(defaultProjectForm);
     if (activeTab === 'experiences') setExperienceForm(defaultExperienceForm);
     if (activeTab === 'skills') setSkillForm(defaultSkillForm);
+    if (activeTab === 'education') setEducationForm(defaultEducationForm);
+    if (activeTab === 'certifications') setCertificationForm(defaultCertificationForm);
   };
 
   const tabMeta = TABS.find((tab) => tab.id === activeTab);
   const isListTab = LIST_TABS.includes(activeTab);
-  const count = activeTab === 'projects' ? projects.length : activeTab === 'experiences' ? experiences.length : skills.length;
+  const count = { projects: projects.length, experiences: experiences.length, skills: skills.length, education: education.length, certifications: certifications.length }[activeTab] || 0;
   const formTitle = isListTab ? `${editingItem ? 'Edit' : 'Add'} ${tabMeta.singular}` : tabMeta.label;
 
   return (
@@ -504,6 +752,7 @@ const AdminDashboard = () => {
               }`}
             >
               {tab.id === 'profile' && <FiUser className="h-4 w-4" />}
+              {tab.id === 'cv' && <FiFileText className="h-4 w-4" />}
               {tab.label}
             </button>
           ))}
@@ -525,6 +774,24 @@ const AdminDashboard = () => {
                   <FiCpu className={`h-4 w-4 ${generating ? 'animate-spin' : ''}`} /> {generating ? 'Generating...' : 'Generate description with AI'}
                 </button>
                 <input type="text" value={projectForm.tags} onChange={(event) => setProjectForm({ ...projectForm, tags: event.target.value })} placeholder="Tags (comma separated)" className="input-base" aria-label="Tags" />
+                <ShowInCvCheckbox checked={projectForm.show_in_cv} onChange={(value) => setProjectForm((prev) => ({ ...prev, show_in_cv: value }))} />
+                {projectForm.show_in_cv !== false && (
+                  <>
+                    <label className="block text-xs text-slate-400">
+                      What did you do in this project? (helps the AI write accurate CV text)
+                      <textarea rows="3" value={projectForm.role_notes || ''} onChange={(event) => setProjectForm({ ...projectForm, role_notes: event.target.value })} placeholder="e.g. Built the REST API and database schema, designed the dashboard UI" className="input-base mt-1 resize-y" />
+                    </label>
+                    <CvTextFields
+                      withSummary
+                      summary={projectForm.cv_summary || ''}
+                      bullets={projectForm.cv_bullets || ''}
+                      onChange={(patch) => setProjectForm((prev) => ({ ...prev, ...patch }))}
+                      onGenerate={generateProjectCvText}
+                      generating={cvAiBusy === 'project'}
+                      canGenerate={Boolean(projectForm.title.trim() || projectForm.description.trim())}
+                    />
+                  </>
+                )}
                 <FormActions editing={Boolean(editingItem)} loading={saving} onCancel={resetCurrentForm} />
               </form>
             )}
@@ -548,7 +815,17 @@ const AdminDashboard = () => {
                   <input type="checkbox" checked={Boolean(experienceForm.current)} onChange={(event) => setExperienceForm({ ...experienceForm, current: event.target.checked, end_date: event.target.checked ? '' : experienceForm.end_date })} />
                   I currently work here
                 </label>
-                <textarea required rows="4" value={experienceForm.description} onChange={(event) => setExperienceForm({ ...experienceForm, description: event.target.value })} placeholder="Description" className="input-base resize-y" aria-label="Description" />
+                <textarea required rows="4" value={experienceForm.description} onChange={(event) => setExperienceForm({ ...experienceForm, description: event.target.value })} placeholder={'Description — one achievement per line becomes a bullet point in the CV'} className="input-base resize-y" aria-label="Description" />
+                <ShowInCvCheckbox checked={experienceForm.show_in_cv} onChange={(value) => setExperienceForm((prev) => ({ ...prev, show_in_cv: value }))} />
+                {experienceForm.show_in_cv !== false && (
+                  <CvTextFields
+                    bullets={experienceForm.cv_bullets || ''}
+                    onChange={(patch) => setExperienceForm((prev) => ({ ...prev, ...patch }))}
+                    onGenerate={generateExperienceCvText}
+                    generating={cvAiBusy === 'experience'}
+                    canGenerate={Boolean(experienceForm.title.trim() || experienceForm.description.trim())}
+                  />
+                )}
                 <FormActions editing={Boolean(editingItem)} loading={saving} onCancel={resetCurrentForm} />
               </form>
             )}
@@ -570,7 +847,108 @@ const AdminDashboard = () => {
                   <input type="text" value={skillForm.icon || ''} onChange={(event) => setSkillForm({ ...skillForm, icon: event.target.value })} placeholder="Icon" className="input-base" maxLength="2" aria-label="Icon" />
                   <input type="number" value={skillForm.order} onChange={(event) => setSkillForm({ ...skillForm, order: Number(event.target.value) })} placeholder="Display order" className="input-base" aria-label="Display order" />
                 </div>
+                <ShowInCvCheckbox checked={skillForm.show_in_cv} onChange={(value) => setSkillForm((prev) => ({ ...prev, show_in_cv: value }))} />
                 <FormActions editing={Boolean(editingItem)} loading={saving} onCancel={resetCurrentForm} />
+              </form>
+            )}
+
+            {activeTab === 'education' && (
+              <form onSubmit={handleEducationSubmit} className="space-y-3">
+                <input type="text" required value={educationForm.institution} onChange={(event) => setEducationForm({ ...educationForm, institution: event.target.value })} placeholder="School / university" className="input-base" aria-label="Institution" />
+                <input type="text" value={educationForm.degree} onChange={(event) => setEducationForm({ ...educationForm, degree: event.target.value })} placeholder="Degree (e.g. Bachelor of Engineering, SMK)" className="input-base" aria-label="Degree" />
+                <input type="text" value={educationForm.field} onChange={(event) => setEducationForm({ ...educationForm, field: event.target.value })} placeholder="Field of study (e.g. Informatics)" className="input-base" aria-label="Field of study" />
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-xs text-slate-400">
+                    Start
+                    <input type="date" value={educationForm.start_date || ''} onChange={(event) => setEducationForm({ ...educationForm, start_date: event.target.value })} className="input-base mt-1" />
+                  </label>
+                  <label className="text-xs text-slate-400">
+                    End
+                    <input type="date" value={educationForm.end_date || ''} min={educationForm.start_date || undefined} onChange={(event) => setEducationForm({ ...educationForm, end_date: event.target.value })} disabled={educationForm.current} className="input-base mt-1 disabled:opacity-60" />
+                  </label>
+                </div>
+                <label className="flex items-center gap-2 text-sm text-slate-300">
+                  <input type="checkbox" checked={Boolean(educationForm.current)} onChange={(event) => setEducationForm({ ...educationForm, current: event.target.checked, end_date: event.target.checked ? '' : educationForm.end_date })} />
+                  I currently study here
+                </label>
+                <input type="text" value={educationForm.gpa} onChange={(event) => setEducationForm({ ...educationForm, gpa: event.target.value })} placeholder="GPA (optional, e.g. 3.75/4.00)" className="input-base" aria-label="GPA" />
+                <textarea rows="3" value={educationForm.description} onChange={(event) => setEducationForm({ ...educationForm, description: event.target.value })} placeholder="Notes (optional) — achievements, thesis, organisations; one per line" className="input-base resize-y" aria-label="Notes" />
+                <ShowInCvCheckbox checked={educationForm.show_in_cv} onChange={(value) => setEducationForm((prev) => ({ ...prev, show_in_cv: value }))} />
+                <FormActions editing={Boolean(editingItem)} loading={saving} onCancel={resetCurrentForm} />
+              </form>
+            )}
+
+            {activeTab === 'certifications' && (
+              <form onSubmit={handleCertificationSubmit} className="space-y-3">
+                <input type="text" required value={certificationForm.name} onChange={(event) => setCertificationForm({ ...certificationForm, name: event.target.value })} placeholder="Certificate name" className="input-base" aria-label="Certificate name" />
+                <input type="text" value={certificationForm.issuer} onChange={(event) => setCertificationForm({ ...certificationForm, issuer: event.target.value })} placeholder="Issuer (e.g. Dicoding, Google)" className="input-base" aria-label="Issuer" />
+                <label className="block text-xs text-slate-400">
+                  Issue date
+                  <input type="date" value={certificationForm.issue_date || ''} onChange={(event) => setCertificationForm({ ...certificationForm, issue_date: event.target.value })} className="input-base mt-1" />
+                </label>
+                <input type="url" value={certificationForm.credential_url} onChange={(event) => setCertificationForm({ ...certificationForm, credential_url: event.target.value })} placeholder="Credential URL (optional)" className="input-base" aria-label="Credential URL" />
+                <ShowInCvCheckbox checked={certificationForm.show_in_cv} onChange={(value) => setCertificationForm((prev) => ({ ...prev, show_in_cv: value }))} />
+                <FormActions editing={Boolean(editingItem)} loading={saving} onCancel={resetCurrentForm} />
+              </form>
+            )}
+
+            {activeTab === 'cv' && (
+              <form onSubmit={handleCvSubmit} className="space-y-4">
+                <p className="text-xs text-slate-400">
+                  The CV is built automatically from your projects, experiences, skills, education and certifications. Use <span className="text-slate-200">Show in CV</span> on each item to choose what appears. Fill in the details below that only the CV needs.
+                </p>
+                <a href="/cv" target="_blank" rel="noreferrer" className="btn-outline w-full">
+                  <FiExternalLink className="h-4 w-4" /> Preview &amp; download CV
+                </a>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <input type="text" value={cvForm.full_name} onChange={(event) => setCvForm({ ...cvForm, full_name: event.target.value })} placeholder="Full name (defaults to profile name)" className="input-base sm:col-span-2" aria-label="Full name" />
+                  <input type="text" value={cvForm.headline} onChange={(event) => setCvForm({ ...cvForm, headline: event.target.value })} placeholder="Headline (e.g. Frontend Developer)" className="input-base" aria-label="Headline" />
+                  <input type="text" value={cvForm.target_role} onChange={(event) => setCvForm({ ...cvForm, target_role: event.target.value })} placeholder="Target role (job you are applying for)" className="input-base" aria-label="Target role" title="The AI focuses the CV text on this role" />
+                  <input type="email" value={cvForm.email} onChange={(event) => setCvForm({ ...cvForm, email: event.target.value })} placeholder="Email" className="input-base" aria-label="Email" />
+                  <input type="tel" value={cvForm.phone} onChange={(event) => setCvForm({ ...cvForm, phone: event.target.value })} placeholder="Phone (e.g. +62 812...)" className="input-base" aria-label="Phone" />
+                  <input type="text" value={cvForm.location} onChange={(event) => setCvForm({ ...cvForm, location: event.target.value })} placeholder="City, Country" className="input-base" aria-label="Location" />
+                  <input type="text" value={cvForm.website} onChange={(event) => setCvForm({ ...cvForm, website: event.target.value })} placeholder="Website / portfolio URL" className="input-base" aria-label="Website" />
+                  <input type="text" value={cvForm.linkedin} onChange={(event) => setCvForm({ ...cvForm, linkedin: event.target.value })} placeholder="LinkedIn URL" className="input-base" aria-label="LinkedIn" />
+                  <input type="text" value={cvForm.github} onChange={(event) => setCvForm({ ...cvForm, github: event.target.value })} placeholder="GitHub URL" className="input-base" aria-label="GitHub" />
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-end justify-between gap-2">
+                    <label htmlFor="cv-summary" className="text-xs text-slate-400">
+                      Professional summary — 2–3 sentences. Empty = your profile bio.
+                    </label>
+                    <button type="button" onClick={generateProfileSummary} disabled={Boolean(cvAiBusy)} className="btn-outline shrink-0 px-3 py-1 text-xs disabled:opacity-50">
+                      <FiCpu className={`h-3.5 w-3.5 ${cvAiBusy === 'summary' ? 'animate-spin' : ''}`} /> {cvAiBusy === 'summary' ? 'Writing...' : cvForm.summary.trim() ? 'Improve with AI' : 'Write with AI'}
+                    </button>
+                  </div>
+                  <textarea id="cv-summary" rows="5" value={cvForm.summary} onChange={(event) => setCvForm({ ...cvForm, summary: event.target.value })} className="input-base resize-y" />
+                </div>
+                <LanguagesEditor value={cvForm.languages} onChange={(languages) => setCvForm((prev) => ({ ...prev, languages }))} />
+                <label className="block text-xs text-slate-400">
+                  Section headings language
+                  <select value={cvForm.cv_language} onChange={(event) => setCvForm({ ...cvForm, cv_language: event.target.value })} className="input-base mt-1">
+                    <option value="en">English (Work Experience, Education...)</option>
+                    <option value="id">Bahasa Indonesia (Pengalaman Kerja, Pendidikan...)</option>
+                  </select>
+                </label>
+                <FormActions editing={false} loading={saving} saveLabel="Save CV details" />
+
+                <div className="space-y-3 border-t border-slate-800 pt-4">
+                  <div>
+                    <h3 className="text-sm font-medium text-white">Write CV text for projects &amp; experiences</h3>
+                    <p className="mt-1 text-xs text-slate-400">
+                      The AI turns each project and experience shown in the CV into a short summary and bullet points, focused on the target role. Save the CV details above first so the AI uses them. You can edit every result in the Projects and Experiences tabs.
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 text-sm text-slate-300">
+                    <input type="checkbox" checked={onlyMissing} onChange={(event) => setOnlyMissing(event.target.checked)} disabled={cvAiBusy === 'all'} />
+                    Only items without CV text (keeps your edits)
+                  </label>
+                  <button type="button" onClick={handleGenerateAll} disabled={Boolean(cvAiBusy)} className="btn-primary w-full disabled:opacity-60">
+                    <FiCpu className={`h-4 w-4 ${cvAiBusy === 'all' ? 'animate-spin' : ''}`} />
+                    {cvAiBusy === 'all' && bulkProgress?.total ? `Writing ${Math.min(bulkProgress.done + 1, bulkProgress.total)} of ${bulkProgress.total}...` : cvAiBusy === 'all' ? 'Preparing...' : 'Write CV text with AI'}
+                  </button>
+                  {cvAiBusy === 'all' && bulkProgress?.current && <p className="truncate text-xs text-slate-400" aria-live="polite">Now: {bulkProgress.current}</p>}
+                </div>
               </form>
             )}
 
@@ -673,6 +1051,21 @@ const AdminDashboard = () => {
                             <th className="px-2 py-3 font-medium">Category</th>
                           </>
                         )}
+                        {activeTab === 'education' && (
+                          <>
+                            <th className="px-2 py-3 font-medium">Institution</th>
+                            <th className="px-2 py-3 font-medium">Degree</th>
+                            <th className="px-2 py-3 font-medium">Period</th>
+                          </>
+                        )}
+                        {activeTab === 'certifications' && (
+                          <>
+                            <th className="px-2 py-3 font-medium">Certificate</th>
+                            <th className="px-2 py-3 font-medium">Issuer</th>
+                            <th className="px-2 py-3 font-medium">Date</th>
+                          </>
+                        )}
+                        <th className="px-2 py-3 font-medium">CV</th>
                         <th className="px-2 py-3 font-medium">Actions</th>
                       </tr>
                     </thead>
@@ -683,6 +1076,9 @@ const AdminDashboard = () => {
                             <td className="px-2 py-3 text-white">{project.title}</td>
                             <td className="px-2 py-3 text-slate-300">{project.category}</td>
                             <td className="whitespace-nowrap px-2 py-3 text-slate-400">{project.created_at ? new Date(project.created_at).toLocaleDateString() : '-'}</td>
+                            <td className="px-2 py-3">
+                              <CvToggle checked={project.show_in_cv !== false} label={project.title} onToggle={() => toggleShowInCv('projects', project)} />
+                            </td>
                             <td className="px-2 py-3">
                               <RowActions
                                 label={project.title}
@@ -696,6 +1092,9 @@ const AdminDashboard = () => {
                                       image_url: project.image_url || '',
                                       image_file: null,
                                       tags: parseTags(project.tags).join(', '),
+                                      role_notes: project.role_notes || '',
+                                      cv_summary: project.cv_summary || '',
+                                      cv_bullets: toBulletList(project.cv_bullets).join('\n'),
                                     })
                                   )
                                 }
@@ -711,12 +1110,15 @@ const AdminDashboard = () => {
                             <td className="px-2 py-3 text-white">{exp.title}</td>
                             <td className="px-2 py-3 text-slate-300">{exp.company}</td>
                             <td className="whitespace-nowrap px-2 py-3 text-slate-400">
-                              {exp.start_date} – {exp.current || !exp.end_date ? 'Present' : exp.end_date}
+                              {formatPeriod(exp)}
+                            </td>
+                            <td className="px-2 py-3">
+                              <CvToggle checked={exp.show_in_cv !== false} label={exp.title} onToggle={() => toggleShowInCv('experiences', exp)} />
                             </td>
                             <td className="px-2 py-3">
                               <RowActions
                                 label={exp.title}
-                                onEdit={() => startEditing(exp.id, () => setExperienceForm({ ...defaultExperienceForm, ...exp, end_date: exp.end_date || '', category: exp.category || '' }))}
+                                onEdit={() => startEditing(exp.id, () => setExperienceForm({ ...defaultExperienceForm, ...exp, end_date: exp.end_date || '', category: exp.category || '', cv_bullets: toBulletList(exp.cv_bullets).join('\n') }))}
                                 onDelete={() => handleDelete('experiences', exp.id, exp.title)}
                               />
                             </td>
@@ -733,7 +1135,48 @@ const AdminDashboard = () => {
                             <td className="px-2 py-3 text-slate-300">{skill.level}%</td>
                             <td className="px-2 py-3 capitalize text-slate-400">{skill.category}</td>
                             <td className="px-2 py-3">
+                              <CvToggle checked={skill.show_in_cv !== false} label={skill.name} onToggle={() => toggleShowInCv('skills', skill)} />
+                            </td>
+                            <td className="px-2 py-3">
                               <RowActions label={skill.name} onEdit={() => startEditing(skill.id, () => setSkillForm({ ...defaultSkillForm, ...skill }))} onDelete={() => handleDelete('skills', skill.id, skill.name)} />
+                            </td>
+                          </tr>
+                        ))}
+
+                      {activeTab === 'education' &&
+                        education.map((edu) => (
+                          <tr key={edu.id} className={`border-b border-slate-800/70 ${editingItem === edu.id ? 'bg-white/5' : ''}`}>
+                            <td className="px-2 py-3 text-white">{edu.institution}</td>
+                            <td className="px-2 py-3 text-slate-300">{[edu.degree, edu.field].filter(Boolean).join(', ') || '-'}</td>
+                            <td className="whitespace-nowrap px-2 py-3 text-slate-400">{formatPeriod(edu)}</td>
+                            <td className="px-2 py-3">
+                              <CvToggle checked={edu.show_in_cv !== false} label={edu.institution} onToggle={() => toggleShowInCv('education', edu)} />
+                            </td>
+                            <td className="px-2 py-3">
+                              <RowActions
+                                label={edu.institution}
+                                onEdit={() => startEditing(edu.id, () => setEducationForm({ ...defaultEducationForm, ...emptyToBlank(edu) }))}
+                                onDelete={() => handleDelete('education', edu.id, edu.institution)}
+                              />
+                            </td>
+                          </tr>
+                        ))}
+
+                      {activeTab === 'certifications' &&
+                        certifications.map((cert) => (
+                          <tr key={cert.id} className={`border-b border-slate-800/70 ${editingItem === cert.id ? 'bg-white/5' : ''}`}>
+                            <td className="px-2 py-3 text-white">{cert.name}</td>
+                            <td className="px-2 py-3 text-slate-300">{cert.issuer || '-'}</td>
+                            <td className="whitespace-nowrap px-2 py-3 text-slate-400">{cert.issue_date || '-'}</td>
+                            <td className="px-2 py-3">
+                              <CvToggle checked={cert.show_in_cv !== false} label={cert.name} onToggle={() => toggleShowInCv('certifications', cert)} />
+                            </td>
+                            <td className="px-2 py-3">
+                              <RowActions
+                                label={cert.name}
+                                onEdit={() => startEditing(cert.id, () => setCertificationForm({ ...defaultCertificationForm, ...emptyToBlank(cert) }))}
+                                onDelete={() => handleDelete('certifications', cert.id, cert.name)}
+                              />
                             </td>
                           </tr>
                         ))}

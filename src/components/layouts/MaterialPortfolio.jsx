@@ -102,6 +102,7 @@ function MaterialHeader({ profile, user }) {
     { label: t('nav.about'), path: '/about' },
     { label: t('nav.projects'), path: '/projects' },
     { label: t('nav.contact'), path: '/contact' },
+    { label: t('cv.nav'), path: '/cv' },
     ...(user ? [{ label: t('nav.saved'), path: '/saved-projects' }] : []),
   ];
 

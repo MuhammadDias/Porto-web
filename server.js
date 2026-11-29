@@ -4,6 +4,7 @@
  *   node server.js
  *
  * - POST /api/generate-description  (admin only, rate limited)
+ * - POST /api/generate-cv-text      (admin only, rate limited; uses lib/cv-writing-guide.md)
  * - GET  /api/health
  * - Serves the React build (./build) with SPA fallback when SERVE_STATIC=true,
  *   so a single Node process can host the whole site behind Nginx.
@@ -18,6 +19,7 @@ require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
 const express = require('express');
 const cors = require('cors');
 const { handleGenerateDescription } = require('./lib/generateDescription');
+const { handleGenerateCvText } = require('./lib/generateCvText');
 
 const PORT = Number(process.env.PORT) || 5000;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -51,11 +53,16 @@ app.use(express.json({ limit: '10kb' }));
 /* ---------------- Rate limit (in memory, per IP) ---------------- */
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_MAX = Number(process.env.AI_RATE_LIMIT) || 20;
+// "Generate CV with AI" makes one call per project/experience, so it gets its own, larger budget.
+const CV_RATE_MAX = Number(process.env.AI_CV_RATE_LIMIT) || 80;
 const hits = new Map();
 
-function rateLimit(req, res, next) {
+const rateLimit = (req, res, next) => limitBy(req, res, next, 'desc', RATE_MAX);
+const cvRateLimit = (req, res, next) => limitBy(req, res, next, 'cv', CV_RATE_MAX);
+
+function limitBy(req, res, next, bucket, max) {
   const now = Date.now();
-  const key = req.ip;
+  const key = `${bucket}:${req.ip}`;
   const entry = hits.get(key) || { count: 0, reset: now + RATE_WINDOW_MS };
   if (now > entry.reset) {
     entry.count = 0;
@@ -63,7 +70,7 @@ function rateLimit(req, res, next) {
   }
   entry.count += 1;
   hits.set(key, entry);
-  if (entry.count > RATE_MAX) {
+  if (entry.count > max) {
     res.setHeader('Retry-After', Math.ceil((entry.reset - now) / 1000));
     return res.status(429).json({ error: 'Too many requests, try again later' });
   }
@@ -88,6 +95,11 @@ const generateDescription = async (req, res) => {
 app.post('/api/generate-description', rateLimit, generateDescription);
 // Legacy path used by older frontend builds.
 app.post('/generate-description', rateLimit, generateDescription);
+
+app.post('/api/generate-cv-text', cvRateLimit, async (req, res) => {
+  const result = await handleGenerateCvText({ authorization: req.get('authorization'), body: req.body });
+  res.status(result.status).json(result.body);
+});
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
