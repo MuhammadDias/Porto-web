@@ -165,3 +165,8 @@ describe('layout and AI cache', () => {
     expect(cvTextState({ cv_bullets: ['Old'] })).toBe('legacy');
   });
 });
+
+test('a tag that repeats part of another tag is dropped', () => {
+  const { tidyTags: tidy } = require('./cvSkills');
+  expect(tidy(['Graphic Design', 'design'])).toEqual(['Graphic Design']);
+});

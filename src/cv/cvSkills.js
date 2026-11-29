@@ -277,7 +277,9 @@ export const tidyTags = (tags, max = 5) => {
     seen.add(key);
     out.push(name);
   });
-  return out.slice(0, max);
+  // Drop a tag that only repeats part of another one ("design" next to "Graphic Design").
+  const lower = out.map((tag) => tag.toLowerCase());
+  return out.filter((tag, index) => !lower.some((other, j) => j !== index && other.length > lower[index].length && other.split(/\s+/).includes(lower[index]))).slice(0, max);
 };
 
 /**
