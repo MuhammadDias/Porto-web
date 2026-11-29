@@ -39,6 +39,17 @@ const SKILL_GROUPS = {
 
 const clean = (value) => plainText(value || '').trim();
 
+/** "graphic-design" / "motion_graphic" -> "Graphic Design" / "Motion Graphic". */
+const prettyLabel = (value) =>
+  String(value || '')
+    .replace(/[-_]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/\b\p{Ll}/gu, (letter) => letter.toUpperCase());
+
+// A long tag list under every project makes the CV noisy; keep the first few.
+const MAX_CV_TAGS = 5;
+
 const formatMonth = (date, labels) => {
   if (!date) return '';
   const [year, month] = String(date).split('-');
@@ -111,7 +122,7 @@ export function buildCv({ profile, cvProfile, projects = [], experiences = [], s
   const skillGroups = [];
   skills.forEach((skill) => {
     const key = String(skill.category || 'other').toLowerCase();
-    const label = SKILL_GROUPS[lang][key] || (key === 'other' ? '' : skill.category);
+    const label = SKILL_GROUPS[lang][key] || (key === 'other' ? '' : prettyLabel(skill.category));
     let group = skillGroups.find((item) => item.key === key);
     if (!group) {
       group = { key, label, items: [] };
@@ -145,7 +156,7 @@ export function buildCv({ profile, cvProfile, projects = [], experiences = [], s
       id: 'projects',
       title: labels.projects,
       entries: projects.map((project) => {
-        const tags = parseTags(project.tags);
+        const tags = parseTags(project.tags).slice(0, MAX_CV_TAGS);
         const link = linkItem(project.project_url) || linkItem(project.code);
         return {
           id: project.id,
