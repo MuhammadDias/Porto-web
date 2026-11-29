@@ -1,5 +1,10 @@
 import React from 'react';
-import { Document, Link, Page, StyleSheet, Text, View } from '@react-pdf/renderer';
+import { Document, Font, Link, Page, StyleSheet, Text, View } from '@react-pdf/renderer';
+import { packContactLines } from './cvLayout';
+
+// Never hyphenate: a URL split as "github.com/Muham-madDias" or a dangling "|-" looks broken.
+// Words that do not fit move to the next line as a whole.
+Font.registerHyphenationCallback((word) => [word]);
 
 /**
  * ATS-friendly CV: single column, real (selectable) text, standard section
@@ -40,19 +45,35 @@ const styles = StyleSheet.create({
   lineLabel: { fontFamily: 'Helvetica-Bold' },
 });
 
-const Separated = ({ items }) =>
-  items.map((item, index) => (
-    <React.Fragment key={`${item.text}-${index}`}>
-      {index > 0 ? '  |  ' : ''}
-      {item.href ? (
-        <Link src={item.href} style={styles.link}>
-          {item.text}
-        </Link>
-      ) : (
-        item.text
-      )}
-    </React.Fragment>
-  ));
+const ContactItem = ({ item }) =>
+  item.href ? (
+    <Link src={item.href} style={styles.link}>
+      {item.text}
+    </Link>
+  ) : (
+    item.text
+  );
+
+/**
+ * Items packed into lines up front, so a line only ever breaks between two items
+ * (react-pdf adds a stray "-" when it wraps where a text run meets a link).
+ */
+const PackedLines = ({ items, fontSize, style }) => (
+  <View style={style}>
+    {packContactLines(items, { fontSize }).map((line, lineIndex) => (
+      <Text key={lineIndex} style={{ fontSize }}>
+        {line.map((item, index) => (
+          <React.Fragment key={`${item.text}-${index}`}>
+            {index > 0 ? '  |  ' : ''}
+            <ContactItem item={item} />
+          </React.Fragment>
+        ))}
+      </Text>
+    ))}
+  </View>
+);
+
+const subtitleItems = (entry) => [...(entry.subtitle ? entry.subtitle.split(' | ').map((text) => ({ text })) : []), ...(entry.link ? [entry.link] : [])];
 
 const Entry = ({ entry }) => (
   <View style={styles.entry} wrap={entry.bullets.length > 3 || entry.paragraph.length > 400}>
@@ -60,17 +81,7 @@ const Entry = ({ entry }) => (
       <Text style={styles.entryTitle}>{entry.title}</Text>
       {entry.period ? <Text style={styles.period}>{entry.period}</Text> : null}
     </View>
-    {entry.subtitle || entry.link ? (
-      <Text style={styles.subtitle}>
-        {entry.subtitle}
-        {entry.subtitle && entry.link ? '  |  ' : ''}
-        {entry.link ? (
-          <Link src={entry.link.href} style={styles.link}>
-            {entry.link.text}
-          </Link>
-        ) : null}
-      </Text>
-    ) : null}
+    {entry.subtitle || entry.link ? <PackedLines items={subtitleItems(entry)} fontSize={10} style={styles.subtitle} /> : null}
     {entry.summary ? <Text style={styles.entrySummary}>{entry.summary}</Text> : null}
     {entry.paragraph ? <Text style={{ marginTop: 1.5 }}>{entry.paragraph}</Text> : null}
     {entry.bullets.map((bullet, index) => (
@@ -88,11 +99,7 @@ export default function CvDocument({ cv }) {
       <Page size="A4" style={styles.page}>
         <Text style={styles.name}>{cv.name}</Text>
         {cv.headline ? <Text style={styles.headline}>{cv.headline}</Text> : null}
-        {cv.contact.length ? (
-          <Text style={styles.contact}>
-            <Separated items={cv.contact} />
-          </Text>
-        ) : null}
+        {cv.contact.length ? <PackedLines items={cv.contact} fontSize={9} style={styles.contact} /> : null}
 
         {cv.sections.map((section) => (
           <View key={section.id} style={styles.section}>

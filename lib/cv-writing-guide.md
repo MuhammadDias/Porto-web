@@ -78,7 +78,7 @@ A recruiter reads each entry in seconds. Every bullet must earn its line.
 
 ## 7. Summarizing long descriptions
 - A project `summary` describes what the project is and its main function, not the candidate's contribution.
-- `bullets` describe what the candidate did. If `role_notes` exists, treat it as the primary source for the candidate's role.
+- `bullets` describe what the candidate did. If `role_notes` exists, treat it as the primary source for the candidate's role. `role` (e.g. "Frontend Developer", "UI Designer") is the candidate's position in the project: write only about that part of the work, and never claim a wider role.
 - Ignore promotional text, installation steps, badges, licenses, links, changelogs, and acknowledgments.
 - Choose the most substantial features or responsibilities, and those most relevant to `target_role`.
 - `tags` are part of the item, so they may be used as tools or methods in bullets.
