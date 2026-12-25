@@ -2,6 +2,8 @@ import { supabase } from '../supabase/client';
 import { getCvProfile } from '../supabase/cvApi';
 import { getProfile } from '../supabase/profileApi';
 import { parseTags, plainText } from '../utils/projectUtils';
+import { hashString } from './cvHash';
+import { selectItems } from './cvModel';
 
 // Dev: the Express server on :5000. Production: same origin (/api via Nginx).
 const API_BASE_URL = (process.env.REACT_APP_API_BASE_URL || (process.env.NODE_ENV === 'development' ? 'http://localhost:5000' : '')).replace(/\/$/, '');
@@ -21,18 +23,19 @@ export const toBulletList = (value) => {
 };
 
 /**
- * The "candidate" block of every request, built from the CV tab and the skills
- * that are shown in the CV. Nothing here is specific to one person.
+ * The "candidate" block of every request, built from the CV tab (or a CV
+ * variant, which overrides headline / target role / summary) and the skills
+ * shown in the CV. Nothing here is specific to one person.
  */
-export async function getCandidateContext() {
+export async function getCandidateContext(variant = null) {
   const [cv, skillsResult] = await Promise.all([getCvProfile().catch(() => null), supabase.from('skills').select('name, show_in_cv').order('order', { ascending: true })]);
   const skills = (skillsResult.data || []).filter((skill) => skill.show_in_cv !== false).map((skill) => skill.name);
   return {
     cv_language: cv?.cv_language === 'id' ? 'id' : 'en',
     candidate: {
-      headline: cv?.headline || '',
-      target_role: cv?.target_role || '',
-      summary: cv?.summary || '',
+      headline: variant?.headline || cv?.headline || '',
+      target_role: variant?.target_role || cv?.target_role || '',
+      summary: variant?.summary || cv?.summary || '',
       location: cv?.location || '',
       skills,
     },
@@ -43,7 +46,8 @@ export const projectRequest = (project, context) => ({
   type: 'project',
   ...context,
   item: {
-    title: project.title || '',
+    title: project.cv_title || project.title || '',
+    role: project.role || '',
     tags: parseTags(project.tags),
     description: plainText(project.description).slice(0, 4000),
     role_notes: project.role_notes || '',
@@ -101,20 +105,71 @@ export async function generateCvText(request, accessToken) {
   return { summary: data.summary || '', bullets: Array.isArray(data.bullets) ? data.bullets : [] };
 }
 
+/** Identifies the exact input of an AI request (cache key). */
+export const requestHash = (request) => hashString(JSON.stringify(request));
+
+/** What goes into the cv_ai column next to the AI text. */
+export const aiRecord = (request, result) => ({
+  input_hash: requestHash(request),
+  summary: result.summary || '',
+  bullets: result.bullets || [],
+  generated_at: new Date().toISOString(),
+});
+
+const sameList = (a, b) => a.length === b.length && a.every((item, index) => item.trim() === String(b[index] || '').trim());
+
 /**
- * Fills in CV text for every project / experience that is shown in the CV.
- * onlyMissing = true skips items that already have AI text (so edits are kept).
+ * State of an item's CV text:
+ * - 'empty'  : no CV text yet
+ * - 'ai'     : exactly what the AI last wrote
+ * - 'edited' : changed by hand after the AI wrote it (never overwritten in bulk)
+ * - 'legacy' : CV text from before the AI cache existed (origin unknown)
  */
-export async function generateAllCvText({ accessToken, onlyMissing = true, onProgress = () => {} }) {
-  const context = await getCandidateContext();
+export const cvTextState = (row) => {
+  const bullets = toBulletList(row.cv_bullets);
+  if (!bullets.length) return 'empty';
+  const ai = row.cv_ai;
+  if (!ai || !Array.isArray(ai.bullets)) return 'legacy';
+  const summaryChanged = 'cv_summary' in row && (row.cv_summary || '').trim() !== (ai.summary || '').trim();
+  return sameList(bullets, ai.bullets) && !summaryChanged ? 'ai' : 'edited';
+};
+
+/**
+ * Writes CV text for the projects / experiences of a variant (or everything
+ * marked "show in CV"), one AI call per item.
+ * - Items edited by hand are never overwritten.
+ * - Items whose input did not change since the last AI run are skipped (cache),
+ *   unless force = true.
+ * - CV text from before the cache existed is only rewritten with force = true.
+ */
+export async function generateAllCvText({ accessToken, variant = null, force = false, onProgress = () => {} }) {
+  const context = await getCandidateContext(variant);
   const [projects, experiences] = await Promise.all([supabase.from('projects').select('*'), supabase.from('experiences').select('*')]);
   if (projects.error) throw projects.error;
   if (experiences.error) throw experiences.error;
 
+  const selected = selectItems({ projects: projects.data, experiences: experiences.data, variant });
+  const skipped = { edited: [], unchanged: 0, legacy: 0 };
+
   const jobs = [
-    ...projects.data.map((row) => ({ table: 'projects', row, label: row.title, request: projectRequest(row, context) })),
-    ...experiences.data.map((row) => ({ table: 'experiences', row, label: row.title, request: experienceRequest(row, context) })),
-  ].filter(({ row }) => row.show_in_cv !== false && (!onlyMissing || toBulletList(row.cv_bullets).length === 0));
+    ...selected.projects.map((row) => ({ table: 'projects', row, label: row.cv_title || row.title, request: projectRequest(row, context) })),
+    ...selected.experiences.map((row) => ({ table: 'experiences', row, label: row.title, request: experienceRequest(row, context) })),
+  ].filter((job) => {
+    const state = cvTextState(job.row);
+    if (state === 'edited') {
+      skipped.edited.push(job.label);
+      return false;
+    }
+    if (state === 'legacy' && !force) {
+      skipped.legacy += 1;
+      return false;
+    }
+    if (state === 'ai' && !force && job.row.cv_ai?.input_hash === requestHash(job.request)) {
+      skipped.unchanged += 1;
+      return false;
+    }
+    return true;
+  });
 
   const failed = [];
   for (let index = 0; index < jobs.length; index += 1) {
@@ -123,7 +178,11 @@ export async function generateAllCvText({ accessToken, onlyMissing = true, onPro
     try {
       // eslint-disable-next-line no-await-in-loop
       const result = await generateCvText(job.request, accessToken);
-      const patch = job.table === 'projects' ? { cv_summary: result.summary || null, cv_bullets: result.bullets } : { cv_bullets: result.bullets };
+      const record = aiRecord(job.request, result);
+      const patch =
+        job.table === 'projects'
+          ? { cv_summary: result.summary || null, cv_bullets: result.bullets, cv_ai: record }
+          : { cv_bullets: result.bullets, cv_ai: record };
       // eslint-disable-next-line no-await-in-loop
       const { error } = await supabase.from(job.table).update(patch).eq('id', job.row.id);
       if (error) throw error;
@@ -135,5 +194,5 @@ export async function generateAllCvText({ accessToken, onlyMissing = true, onPro
     }
   }
   onProgress({ done: jobs.length, total: jobs.length, current: null });
-  return { total: jobs.length, failed };
+  return { total: jobs.length, failed, skipped };
 }

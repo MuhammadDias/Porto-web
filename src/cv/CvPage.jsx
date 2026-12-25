@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { FiArrowLeft, FiDownload, FiLoader } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import { useLanguage } from '../i18n';
@@ -10,19 +10,24 @@ import { buildCv } from './cvModel';
 import { downloadCvPdf } from './downloadCv';
 import './CvPage.css';
 
-const Separated = ({ items }) =>
-  items.map((item, index) => (
-    <React.Fragment key={`${item.text}-${index}`}>
-      {index > 0 && <span className="cv-sep" aria-hidden="true"> | </span>}
-      {item.href ? (
-        <a href={item.href} target={item.href.startsWith('http') ? '_blank' : undefined} rel="noreferrer">
-          {item.text}
-        </a>
-      ) : (
-        <span>{item.text}</span>
-      )}
-    </React.Fragment>
-  ));
+/** Separators are CSS borders; the first item of every wrapped line hides its own (see .cv-contact). */
+const ContactList = ({ items }) => (
+  <div className="cv-contact">
+    <ul>
+      {items.map((item, index) => (
+        <li key={`${item.text}-${index}`}>
+          {item.href ? (
+            <a href={item.href} target={item.href.startsWith('http') ? '_blank' : undefined} rel="noreferrer">
+              {item.text}
+            </a>
+          ) : (
+            <span>{item.text}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  </div>
+);
 
 const Entry = ({ entry }) => (
   <div className="cv-entry">
@@ -59,18 +64,22 @@ export default function CvPage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const variantSlug = new URLSearchParams(location.search).get('v');
 
   useEffect(() => {
     let active = true;
-    getCvData()
+    getCvData({ variantSlug })
       .then((result) => active && setData(result))
       .catch(() => active && setError(true));
     return () => {
       active = false;
     };
-  }, []);
+  }, [variantSlug]);
 
-  const cv = useMemo(() => (data ? buildCv(data) : null), [data]);
+  // Public page: the phone number is left out when the admin chose to hide it.
+  const cv = useMemo(() => (data ? buildCv(data, { includePhone: !data.cvProfile?.hide_phone_public }) : null), [data]);
 
   useEffect(() => {
     const previous = document.title;
@@ -101,6 +110,16 @@ export default function CvPage() {
         <Link to="/" className="cv-back">
           <FiArrowLeft aria-hidden="true" /> {t('cv.backToSite')}
         </Link>
+        {data?.variants?.length > 1 && (
+          <select className="cv-variant" value={data.variant?.slug || ''} onChange={(event) => navigate(event.target.value ? `/cv?v=${encodeURIComponent(event.target.value)}` : '/cv')} aria-label="CV version">
+            {!data.variants.some((variant) => variant.is_default) && <option value="">All</option>}
+            {data.variants.map((variant) => (
+              <option key={variant.id} value={variant.slug}>
+                {variant.name}
+              </option>
+            ))}
+          </select>
+        )}
         <button type="button" className="cv-download" onClick={handleDownload} disabled={!cv || downloading}>
           {downloading ? <FiLoader className="cv-spin" aria-hidden="true" /> : <FiDownload aria-hidden="true" />}
           {downloading ? t('cv.generating') : t('cv.download')}
@@ -116,11 +135,7 @@ export default function CvPage() {
             <header className="cv-head">
               <h1>{cv.name || t('cv.title')}</h1>
               {cv.headline && <p className="cv-headline">{cv.headline}</p>}
-              {cv.contact.length > 0 && (
-                <p className="cv-contact">
-                  <Separated items={cv.contact} />
-                </p>
-              )}
+              {cv.contact.length > 0 && <ContactList items={cv.contact} />}
             </header>
 
             {cv.sections.length === 0 && <p className="cv-message">{t('cv.empty')}</p>}
