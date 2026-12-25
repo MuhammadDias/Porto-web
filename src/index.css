@@ -596,6 +596,51 @@ html.theme-light .error-eye-white {
   letter-spacing: 0.08em;
 }
 
+/* Apple-inspired: thin spinner on a quiet background */
+.theme-loader--apple_ui {
+  --tl-ink: #1d1d1f;
+  --tl-muted: #6e6e73;
+  --tl-accent: #1d1d1f;
+  --tl-track: #d2d2d7;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, sans-serif;
+}
+
+.theme-loader--apple_ui.theme-loader--full {
+  --tl-bg: #fbfbfd;
+}
+
+.theme-loader--apple_ui.theme-loader--dark {
+  --tl-ink: #f5f5f7;
+  --tl-muted: #a1a1a6;
+  --tl-accent: #f5f5f7;
+  --tl-track: #424245;
+}
+
+.theme-loader--apple_ui.theme-loader--full.theme-loader--dark {
+  --tl-bg: #000000;
+}
+
+.theme-loader__apple {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+}
+
+.theme-loader__apple-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--tl-track);
+  border-top-color: var(--tl-accent);
+  animation: theme-loader-spin 900ms linear infinite;
+}
+
+.theme-loader--apple_ui .theme-loader__label {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
 @keyframes theme-loader-in {
   from { opacity: 0; }
   to { opacity: 1; }

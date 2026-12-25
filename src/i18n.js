@@ -36,6 +36,7 @@ const messages = {
       noData: 'Belum ada data.',
       copyright: 'Hak cipta dilindungi.',
       backHome: 'Kembali ke Beranda',
+      skipToContent: 'Langsung ke konten',
     },
     home: {
       availability: 'Tersedia untuk kerja freelance',
@@ -50,6 +51,13 @@ const messages = {
       recentProjectsSub: 'Karya terbaru dari portofolio',
       viewDetail: 'Lihat detail',
       ribbon: 'Desain Grafis . Desain UI/UX . Motion . Front End Developer . ',
+      view: 'Lihat',
+      featured: 'Proyek unggulan',
+      glance: 'Sekilas.',
+      glanceSub: 'Angka singkat dari portofolio ini.',
+      skillsTitle: 'Alat yang saya pakai.',
+      workTitle: 'Karya terbaru.',
+      talkTitle: 'Ayo bekerja sama.',
     },
     about: {
       title: 'Tentang Saya',
@@ -204,6 +212,7 @@ const messages = {
       noData: 'No data yet.',
       copyright: 'All rights reserved.',
       backHome: 'Back to Home',
+      skipToContent: 'Skip to content',
     },
     home: {
       availability: 'Available for freelance work',
@@ -218,6 +227,13 @@ const messages = {
       recentProjectsSub: 'Latest work from the portfolio',
       viewDetail: 'View detail',
       ribbon: 'Graphic Design . UI/UX Design . Motion . Front End Developer . ',
+      view: 'View',
+      featured: 'Featured project',
+      glance: 'At a glance.',
+      glanceSub: 'A few numbers from this portfolio.',
+      skillsTitle: 'Tools I work with.',
+      workTitle: 'Recent work.',
+      talkTitle: "Let's work together.",
     },
     about: {
       title: 'About Me',

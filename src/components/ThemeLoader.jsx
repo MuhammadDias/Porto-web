@@ -5,7 +5,7 @@ import { useTheme } from '../theme';
 
 /**
  * Loader that always matches the active layout theme (Classic / Spotify /
- * Material 3) and color mode, so boot, route and data loading look the same.
+ * Material 3 / Apple) and color mode, so boot, route and data loading look the same.
  *
  * - fullScreen: covers the viewport with the theme background (boot / route).
  * - otherwise renders inline inside a section.
@@ -41,7 +41,12 @@ export default function ThemeLoader({ label, fullScreen = true, variant }) {
             <span className="theme-loader__m3-mark">D</span>
           </div>
         )}
-        {kind !== 'spotify_ui' && kind !== 'material_ui' && (
+        {kind === 'apple_ui' && (
+          <div className="theme-loader__apple" aria-hidden="true">
+            <span className="theme-loader__apple-spinner" />
+          </div>
+        )}
+        {!['spotify_ui', 'material_ui', 'apple_ui'].includes(kind) && (
           <div className="theme-loader__classic" aria-hidden="true">
             <span className="theme-loader__ring" />
             <span className="theme-loader__glyph">D</span>

@@ -33,6 +33,7 @@ const THEME_OPTIONS = [
   { id: 'default', name: 'Classic', description: 'Monochrome editorial layout with orange accents.', swatches: ['#020202', '#ffffff', '#ff9a3c'] },
   { id: 'spotify_ui', name: 'Spotify', description: 'Dark music-app style with sidebar navigation.', swatches: ['#121212', '#242424', '#1db954'] },
   { id: 'material_ui', name: 'Material 3', description: 'Soft neumorphic surfaces in teal, light & dark.', swatches: ['#f6f9ff', '#0d9488', '#6366f1'] },
+  { id: 'apple_ui', name: 'Apple', description: 'Calm, spacious layout with big type and one blue accent, light & dark.', swatches: ['#fbfbfd', '#1d1d1f', '#0071e3'] },
 ];
 
 const defaultProjectForm = { title: '', category: 'web-design', description: '', image_url: '', image_file: null, project_url: '', code: '', tags: '', show_in_cv: true, role_notes: '', cv_summary: '', cv_bullets: '' };

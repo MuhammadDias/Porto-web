@@ -30,6 +30,7 @@ const ProtectedRoute = lazy(() => import('./admin/ProtectedRoute'));
 const Login = lazy(() => import('./admin/Login'));
 const SpotifyPortfolio = lazy(() => import('./components/layouts/SpotifyPortfolio'));
 const MaterialPortfolio = lazy(() => import('./components/layouts/MaterialPortfolio'));
+const ApplePortfolio = lazy(() => import('./components/layouts/ApplePortfolio'));
 const CvPage = lazy(() => import('./cv/CvPage'));
 
 const toastStyles = {
@@ -45,9 +46,13 @@ const toastStyles = {
     dark: { background: '#202b38', color: '#f1f5f9', border: '1px solid rgba(203,213,225,0.18)' },
     light: { background: '#ffffff', color: '#0f172a', border: '1px solid rgba(100,116,139,0.3)' },
   },
+  apple_ui: {
+    dark: { background: 'rgba(29,29,31,0.92)', color: '#f5f5f7', border: '1px solid #424245' },
+    light: { background: 'rgba(255,255,255,0.92)', color: '#1d1d1f', border: '1px solid #d2d2d7' },
+  },
 };
 
-const toastAccent = { default: '#ff9a3c', spotify_ui: '#1db954', material_ui: '#0d9488' };
+const toastAccent = { default: '#ff9a3c', spotify_ui: '#1db954', material_ui: '#0d9488', apple_ui: '#0071e3' };
 
 function ThemedToaster() {
   const { activeTheme } = useAppTheme();
@@ -63,7 +68,7 @@ function ThemedToaster() {
         duration: 3500,
         style: {
           ...style,
-          borderRadius: activeTheme === 'material_ui' ? '14px' : '12px',
+          borderRadius: activeTheme === 'apple_ui' ? '980px' : activeTheme === 'material_ui' ? '14px' : '12px',
           fontSize: '14px',
           maxWidth: 'min(92vw, 420px)',
           boxShadow: '0 12px 32px rgba(0,0,0,0.18)',
@@ -155,6 +160,8 @@ function AppContent() {
     content = <SpotifyPortfolio />;
   } else if (activeTheme === 'material_ui' && useCustomLayout) {
     content = <MaterialPortfolio />;
+  } else if (activeTheme === 'apple_ui' && useCustomLayout) {
+    content = <ApplePortfolio />;
   } else {
     content = <ClassicShell />;
   }

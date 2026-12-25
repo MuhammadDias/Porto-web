@@ -1,6 +1,6 @@
 import { supabase } from './client';
 
-export const THEMES = ['default', 'spotify_ui', 'material_ui'];
+export const THEMES = ['default', 'spotify_ui', 'material_ui', 'apple_ui'];
 export const THEME_STORAGE_KEY = 'theme';
 
 export const isValidTheme = (value) => THEMES.includes(value);

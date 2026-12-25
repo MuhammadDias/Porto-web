@@ -1,64 +1,24 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import toast from 'react-hot-toast';
 import { FiArrowUpRight, FiBookmark, FiCheck, FiCode, FiCopy, FiEye, FiHeart, FiMenu, FiSearch, FiX } from 'react-icons/fi';
-import { Clapperboard, Code2, Cpu, Database, Palette, Wrench } from 'lucide-react';
 import { useLanguage } from '../../i18n';
 import { useTheme } from '../../theme';
 import { useAuth } from '../../context/AuthContext';
-import { supabase } from '../../supabase/client';
-import { getProjects } from '../../supabase/projectApi';
-import { getProfile } from '../../supabase/profileApi';
-import { getSkills } from '../../supabase/skillsApi';
-import { getTotalViews, incrementViews } from '../../supabase/viewApi';
-import { getSavedProjects } from '../../supabase/likeApi';
 import { useProjectStats } from '../../hooks/useProjectStats';
 import { useModalBehavior } from '../../hooks/useModalBehavior';
+import { usePortfolioData } from '../../hooks/usePortfolioData';
+import { useProjectBrowser } from '../../hooks/useProjectBrowser';
+import { useContactForm } from '../../hooks/useContactForm';
+import { useSavedProjects } from '../../hooks/useSavedProjects';
 import ThemeLoader from '../ThemeLoader';
-import { CONTACT_EMAIL, sendContactEmail } from '../../utils/contactForm';
-import {
-  formatCategory,
-  formatCount,
-  normalizeCategory,
-  parseTags,
-  plainText,
-  projectHasCategory,
-  projectMatchesSearch,
-  safeExternalUrl,
-  splitBio,
-  splitCategories,
-  uniqueCategories,
-} from '../../utils/projectUtils';
+import { clampLevel, getBiodata, getSkillIcon, OWNER, SOCIALS } from './portfolioContent';
+import { formatCategory, formatCount, parseTags, plainText, safeExternalUrl, splitBio, splitCategories } from '../../utils/projectUtils';
 import './MaterialPortfolio.css';
 
-const interestOptions = [
-  ['ui-ux-design', 'uiux'],
-  ['web-design', 'web'],
-  ['graphic-design', 'graphic'],
-  ['motion-graphics', 'motion'],
-  ['other', 'other'],
-];
-
-const socials = [
-  { label: 'GitHub', href: 'https://github.com/MuhammadDias', icon: 'code' },
-  { label: 'LinkedIn', href: 'https://www.linkedin.com/in/m-dias-9a3364278', icon: 'hub' },
-  { label: 'Instagram', href: 'https://www.instagram.com/userswallow_/', icon: 'photo_camera' },
-];
-
-const skillIconRules = [
-  { pattern: /motion|video|premiere|after effects|multimedia|editing/, icon: Clapperboard },
-  { pattern: /ui|ux|design|photoshop|illustrator|figma|graphic/, icon: Palette },
-  { pattern: /database|sql|backend|node|server|api|supabase/, icon: Database },
-  { pattern: /ai|machine learning|python|data/, icon: Cpu },
-  { pattern: /tool|git|docker|linux/, icon: Wrench },
-  { pattern: /front|react|javascript|typescript|web|developer|html|css/, icon: Code2 },
-];
-
-const clampLevel = (level) => Math.min(100, Math.max(0, Number(level) || 0));
+const socials = SOCIALS.map((item) => ({ ...item, icon: item.materialIcon }));
 
 function SkillIcon({ skill }) {
-  const descriptor = `${skill.name || ''} ${skill.category || ''}`.toLowerCase();
-  const Icon = skillIconRules.find(({ pattern }) => pattern.test(descriptor))?.icon || Code2;
+  const Icon = getSkillIcon(skill);
   return <Icon aria-hidden="true" size={20} strokeWidth={1.8} />;
 }
 
@@ -483,36 +443,11 @@ const PAGE_SIZE = 6;
 
 function ProjectsScreen({ projects, onOpen }) {
   const { t } = useLanguage();
-  const location = useLocation();
-  const routeCategory = decodeURIComponent(location.pathname.split('/')[2] || '');
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState(routeCategory || 'all');
-  const [sortOrder, setSortOrder] = useState('newest');
-  const [page, setPage] = useState(1);
-
-  useEffect(() => setCategory(routeCategory || 'all'), [routeCategory]);
-  useEffect(() => setPage(1), [search, category, sortOrder]);
-
-  const categories = useMemo(() => uniqueCategories(projects), [projects]);
-  const sortedProjects = useMemo(() => {
-    const filtered = projects.filter((project) => projectHasCategory(project, category) && projectMatchesSearch(project, search));
-    return filtered.sort((first, second) => {
-      const diff = new Date(first.created_at || 0).getTime() - new Date(second.created_at || 0).getTime();
-      return sortOrder === 'newest' ? -diff : diff;
-    });
-  }, [projects, category, search, sortOrder]);
-
-  const pageCount = Math.max(1, Math.ceil(sortedProjects.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const visibleProjects = sortedProjects.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-  const rangeStart = sortedProjects.length ? (currentPage - 1) * PAGE_SIZE + 1 : 0;
-  const rangeEnd = Math.min(currentPage * PAGE_SIZE, sortedProjects.length);
-  const isActive = (value) => normalizeCategory(category) === normalizeCategory(value);
-
-  const goToPage = (next) => {
-    setPage(next);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  const browser = useProjectBrowser(projects, PAGE_SIZE);
+  const { search, setSearch, category, setCategory, sortOrder, setSortOrder, categories, pageCount, currentPage, rangeStart, rangeEnd, goToPage } = browser;
+  const sortedProjects = browser.results;
+  const visibleProjects = browser.visible;
+  const isActive = browser.isActiveCategory;
 
   return (
     <main className="m3-main m3-page-main">
@@ -598,13 +533,7 @@ function ProjectsScreen({ projects, onOpen }) {
 
 function AboutScreen({ profile, skills, experiences }) {
   const { lang, t } = useLanguage();
-  const biodata = {
-    name: profile?.name || 'Muhammad Dias Al Izzat',
-    birthplace: 'Gresik',
-    birthdate: '27 August 2005',
-    status: 'Student',
-    address: 'Sekargadung, Dukun, Gresik',
-  };
+  const biodata = getBiodata(profile);
   const formatDate = (value) => (value ? new Date(value).toLocaleDateString(lang === 'id' ? 'id-ID' : 'en-US', { year: 'numeric', month: 'short' }) : '');
 
   return (
@@ -685,60 +614,9 @@ function AboutScreen({ profile, skills, experiences }) {
   );
 }
 
-const emptyContactForm = { name: '', email: '', message: '', interests: ['ui-ux-design'], otherInterest: '' };
-
 function ContactScreen({ profile }) {
   const { t } = useLanguage();
-  const [formData, setFormData] = useState(emptyContactForm);
-  const [loading, setLoading] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const interests = interestOptions.map(([id, key]) => ({ id, label: t(`contact.interests.${key}`) }));
-
-  useEffect(() => {
-    if (!copied) return undefined;
-    const timer = window.setTimeout(() => setCopied(false), 1800);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
-  const toggleInterest = (id) =>
-    setFormData((previous) => {
-      const exists = previous.interests.includes(id);
-      return {
-        ...previous,
-        interests: exists ? previous.interests.filter((item) => item !== id) : [...previous.interests, id],
-        otherInterest: exists && id === 'other' ? '' : previous.otherInterest,
-      };
-    });
-
-  const update = (field) => (event) => setFormData((previous) => ({ ...previous, [field]: event.target.value }));
-
-  const copyEmail = async () => {
-    try {
-      await navigator.clipboard.writeText(CONTACT_EMAIL);
-      setCopied(true);
-      toast.success(t('contact.copied'));
-    } catch (error) {
-      toast.error(t('contact.copyFailed'));
-    }
-  };
-
-  const handleSubmit = async (event) => {
-    event.preventDefault();
-    if (loading) return;
-    if (!formData.interests.length) return toast.error(t('contact.selectInterest'));
-    if (formData.interests.includes('other') && !formData.otherInterest.trim()) return toast.error(t('contact.otherRequired'));
-    setLoading(true);
-    try {
-      await sendContactEmail(formData, interests, t('contact.interests.other'));
-      toast.success(t('contact.success'));
-      setFormData(emptyContactForm);
-    } catch (error) {
-      toast.error(t('contact.fail'));
-    } finally {
-      setLoading(false);
-    }
-    return undefined;
-  };
+  const { formData, interests, loading, copied, email: CONTACT_EMAIL, toggleInterest, update, copyEmail, handleSubmit } = useContactForm();
 
   return (
     <main className="m3-main m3-page-main">
@@ -779,8 +657,8 @@ function ContactScreen({ profile }) {
               </span>
               <div>
                 <small>{t('contact.location')}</small>
-                <a href="https://www.google.com/maps/search/?api=1&query=Sekargadung%2C+Dukun%2C+Gresik" target="_blank" rel="noopener noreferrer">
-                  Sekargadung, Gresik
+                <a href={OWNER.mapsUrl} target="_blank" rel="noopener noreferrer">
+                  {OWNER.locationShort}
                 </a>
               </div>
             </div>
@@ -790,7 +668,7 @@ function ContactScreen({ profile }) {
               </span>
               <div>
                 <small>{t('contact.phone')}</small>
-                <a href="tel:+6285704880050">+62 857 048 800 50</a>
+                <a href={OWNER.phoneHref}>{OWNER.phoneLabel}</a>
               </div>
             </div>
           </section>
@@ -863,32 +741,7 @@ function ContactScreen({ profile }) {
 
 function SavedScreen({ user, ready, onOpen }) {
   const { t } = useLanguage();
-  const [saved, setSaved] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!ready) return undefined;
-    if (!user) {
-      setSaved([]);
-      setLoading(false);
-      return undefined;
-    }
-    let active = true;
-    setLoading(true);
-    getSavedProjects(user.id)
-      .then((data) => {
-        if (active) setSaved(data);
-      })
-      .catch(() => toast.error(t('saved.failLoad')))
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-    // Refetch only when the signed-in account changes (not on token refresh or language change).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, user?.id]);
+  const { saved, loading } = useSavedProjects(user, ready);
 
   return (
     <main className="m3-main m3-page-main">
@@ -929,41 +782,7 @@ export default function MaterialPortfolio() {
   const { t } = useLanguage();
   const { theme } = useTheme();
   const { user, ready } = useAuth();
-  const [profile, setProfile] = useState(null);
-  const [projects, setProjects] = useState([]);
-  const [skills, setSkills] = useState([]);
-  const [experiences, setExperiences] = useState([]);
-  const [totalViews, setTotalViews] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [selectedProject, setSelectedProject] = useState(null);
-
-  useEffect(() => {
-    let mounted = true;
-    Promise.allSettled([
-      getProfile(),
-      getProjects(),
-      getSkills(),
-      supabase.from('experiences').select('*').order('start_date', { ascending: false }),
-      getTotalViews(),
-    ]).then(([profileResult, projectsResult, skillsResult, experiencesResult, viewsResult]) => {
-      if (!mounted) return;
-      if (profileResult.status === 'fulfilled') setProfile(profileResult.value);
-      if (projectsResult.status === 'fulfilled') setProjects(projectsResult.value || []);
-      if (skillsResult.status === 'fulfilled') setSkills(skillsResult.value || []);
-      if (experiencesResult.status === 'fulfilled') setExperiences(experiencesResult.value.data || []);
-      if (viewsResult.status === 'fulfilled') setTotalViews(viewsResult.value || 0);
-      setLoading(false);
-    });
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  const handleOpenProject = useCallback((project) => {
-    setSelectedProject(project);
-    incrementViews(project.id).catch(() => {});
-  }, []);
-  const closeModal = useCallback(() => setSelectedProject(null), []);
+  const { profile, projects, skills, experiences, totalViews, loading, selectedProject, openProject: handleOpenProject, closeProject: closeModal } = usePortfolioData();
 
   if (loading) return <ThemeLoader />;
 
